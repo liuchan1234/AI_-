@@ -228,40 +228,56 @@ def load_data():
 # ================================================================
 # 持久卷数据初始化
 # ================================================================
-# 默认数据位置（git 仓库内，只读备份）
-GIT_DATA_DIR = os.path.join(BASE_DIR, 'data')
+# bootstrap：git 仓库内的数据备份（不会被卷覆盖）
+# 首次部署时卷为空 → 从 bootstrap 复制到卷
+GIT_DATA_DIR = os.path.join(BASE_DIR, 'bootstrap')
 GIT_MODEL_FILE = os.path.join(GIT_DATA_DIR, 'models', 'lgbm_model_enhanced.pkl')
+
+# bootstrap 里含的所有文件
+BOOTSTRAP_FILES = ['hs300_daily.csv.gz', 'index_hs300.csv', 'stock_industry.csv',
+                   'latest_prediction.csv', 'rank_ic.txt', 'last_update.txt']
 
 
 def ensure_data_dir():
     """
     确保持久卷有数据。
-    场景：首次部署，DATA_DIR 指向空持久卷 → 从 git 自带数据复制过去。
-    之后每次运行，DATA_DIR 已有数据 → 直接使用。
+    无论 DATA_DIR 指向哪里（本地 ./data 或 Railway 挂载卷），
+    只要缺数据，就从 bootstrap 复制过去。
     """
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(MODEL_DIR, exist_ok=True)
     os.makedirs(FEATURES_DIR, exist_ok=True)
 
-    # 如果持久卷是空的（首次挂载），从 git 数据复制
-    if DATA_DIR != GIT_DATA_DIR:
-        print(f"[持久卷] DATA_DIR={DATA_DIR}")
-        if not os.path.exists(RAW_DATA_FILE):
-            # 复制原始数据文件
-            git_src = os.path.join(GIT_DATA_DIR, 'hs300_daily.csv.gz')
-            if os.path.exists(git_src):
-                shutil.copy2(git_src, RAW_DATA_FILE)
-                print(f"[持久卷] 已复制 hs300_daily.csv.gz")
-            for fname in ['index_hs300.csv', 'stock_industry.csv', 'latest_prediction.csv', 'rank_ic.txt', 'last_update.txt']:
-                src = os.path.join(GIT_DATA_DIR, fname)
-                dst = os.path.join(DATA_DIR, fname)
-                if os.path.exists(src) and not os.path.exists(dst):
-                    shutil.copy2(src, dst)
-                    print(f"[持久卷] 已复制 {fname}")
-        # 复制模型
+    # 数据目录非 bootstrap 时才需要复制（避免自复制）
+    if DATA_DIR == GIT_DATA_DIR:
+        return
+
+    # 检查原始数据是否存在，缺就从 bootstrap 复制
+    missing = []
+    if not os.path.exists(RAW_DATA_FILE):
+        missing.append('hs300_daily.csv.gz')
+    for fname in BOOTSTRAP_FILES[1:]:  # 跳过已检查的
+        if not os.path.exists(os.path.join(DATA_DIR, fname)):
+            missing.append(fname)
+    if not os.path.exists(MODEL_FILE):
+        missing.append('models/lgbm_model_enhanced.pkl')
+
+    if missing:
+        print(f"[持久卷] 卷中缺少数据，从 bootstrap 复制: {missing}")
+        git_src = os.path.join(GIT_DATA_DIR, 'hs300_daily.csv.gz')
+        if os.path.exists(git_src) and not os.path.exists(RAW_DATA_FILE):
+            shutil.copy2(git_src, RAW_DATA_FILE)
+        for fname in BOOTSTRAP_FILES[1:]:
+            src = os.path.join(GIT_DATA_DIR, fname)
+            dst = os.path.join(DATA_DIR, fname)
+            if os.path.exists(src) and not os.path.exists(dst):
+                shutil.copy2(src, dst)
         if not os.path.exists(MODEL_FILE) and os.path.exists(GIT_MODEL_FILE):
+            os.makedirs(MODEL_DIR, exist_ok=True)
             shutil.copy2(GIT_MODEL_FILE, MODEL_FILE)
-            print(f"[持久卷] 已复制模型")
+        print(f"[持久卷] 数据初始化完成")
+    else:
+        print(f"[持久卷] 卷数据完整，无需复制")
 
 
 def download_new_data(raw, index_df):

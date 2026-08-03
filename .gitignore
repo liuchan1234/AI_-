@@ -2,9 +2,8 @@
 __pycache__/
 *.pyc
 
-# 训练中间产物（不需要部署，可重新生成）
-data/features/
-*.pkl.bak
+# 本地运行目录（部署到 Railway 后，数据存持久卷，不存git）
+data/
 
 # 本地临时文件
 *.log
