@@ -630,8 +630,9 @@ def ensure_ready():
         # 从缓存恢复IC（若无缓存，用特征表重算）
         _state['rank_ic'] = _load_cached_rank_ic()
         _state['last_update'] = _load_last_update()
-    # 数据缺失时，触发后台刷新（不阻塞当前请求）
-    if _state['model'] is None or _state['last_prediction'] is None:
+    # 数据缺失 或 无因子范围（旧版本数据）时，触发后台刷新重建
+    if (_state['model'] is None or _state['last_prediction'] is None
+            or _state.get('factor_ranges') is None):
         _start_background_refresh()
     return _state['model'] is not None and _state['last_prediction'] is not None
 
