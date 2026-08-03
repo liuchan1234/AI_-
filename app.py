@@ -478,6 +478,33 @@ def refresh_all():
         return False
 
 
+_refresh_lock = threading.Lock()
+_refresh_started = False
+
+
+def _start_background_refresh():
+    """后台线程执行refresh_all，不阻塞请求。防止重复启动。"""
+    global _refresh_started
+    with _refresh_lock:
+        if _refresh_started:
+            return
+        _refresh_started = True
+
+    def worker():
+        try:
+            ok = refresh_all()
+            print(f"[后台] 数据刷新完成: {ok}")
+        except Exception as e:
+            print(f"[后台] 数据刷新异常: {e}")
+        finally:
+            global _refresh_started
+            with _refresh_lock:
+                _refresh_started = False
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+
+
 def ensure_ready():
     """确保数据/模型已加载，若没有则刷新"""
     if _state['model'] is None and os.path.exists(MODEL_FILE):
@@ -516,9 +543,10 @@ def ensure_ready():
         # 从缓存恢复IC（若无缓存，用特征表重算）
         _state['rank_ic'] = _load_cached_rank_ic()
         _state['last_update'] = _load_last_update()
+    # 数据缺失时，触发后台刷新（不阻塞当前请求）
     if _state['model'] is None or _state['last_prediction'] is None:
-        return refresh_all()
-    return True
+        _start_background_refresh()
+    return _state['model'] is not None and _state['last_prediction'] is not None
 
 
 def _file_encoding_bad(path):
@@ -566,15 +594,25 @@ app = Flask(__name__)
 CORS(app)
 
 # 确保启动时数据就绪
+# 注意：before_request 不做重活，避免阻塞健康检查
 @app.before_request
 def before_request():
-    ensure_data_dir()  # 确保持久卷有数据
-    ensure_ready()
+    # 健康检查直接放行
+    if request.path == '/health':
+        return None
+    # 快速检查：只在没数据时尝试加载（从缓存，不触发下载/训练）
+    if _state['model'] is None:
+        ensure_ready()  # 从磁盘/缓存快速加载，不阻塞太久
+
+@app.route('/health')
+def health():
+    """健康检查：立即返回，不触发重活"""
+    return jsonify({'status': 'ok', 'ready': _state['model'] is not None})
 
 # 全局各页面共享的 data
 def get_summary():
     """首页看板数据"""
-    if _state['last_prediction'] is None:
+    if _state['last_prediction'] is None or _state['index_df'] is None:
         return {}
     latest = _state['last_prediction']
     idx = _state['index_df']
@@ -768,9 +806,11 @@ def start_scheduler():
             replace_existing=True,
             max_instances=1
         )
-        # 启动时如果没数据，延迟5秒自动刷新
+        # 启动时如果没数据，延迟5秒在后台刷新（不阻塞）
+        def _startup_refresh_job():
+            _start_background_refresh()
         sched.add_job(
-            refresh_all,
+            _startup_refresh_job,
             'date',
             run_date=datetime.datetime.now() + datetime.timedelta(seconds=5),
             id='startup_refresh',
