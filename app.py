@@ -264,12 +264,108 @@ def ensure_data_dir():
             print(f"[持久卷] 已复制模型")
 
 
+def download_new_data(raw, index_df):
+    """
+    增量下载最新行情数据（baostock，免费）
+    - 只拉取现有数据最后一天之后的新交易日
+    - 下载失败/无新数据 → 返回原数据（优雅降级，不影响预测）
+    - 成功 → 更新 raw 和 index_df，并保存到磁盘
+    """
+    try:
+        import baostock as bs
+        lg = bs.login()
+        if lg.error_code != '0':
+            print(f"[下载] baostock登录失败: {lg.error_msg}")
+            return raw, index_df, False
+
+        # 确定每个股票最后日期
+        raw['date'] = pd.to_datetime(raw['date'])
+        last_by_code = raw.groupby('code')['date'].max()
+        today_str = datetime.datetime.now().strftime('%Y-%m-%d')
+
+        # 收集每只股票需要下载的起始日（最后日期+1天）
+        new_rows = []
+        for code, last_date in last_by_code.items():
+            start = (last_date + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
+            if start > today_str:
+                continue
+            try:
+                rs = bs.query_history_k_data_plus(
+                    code,
+                    "date,code,open,high,low,close,volume,amount,adjustflag,turn,pctChg",
+                    start_date=start, end_date=today_str,
+                    frequency="d", adjustflag="2"
+                )
+                data_list = []
+                while (rs.error_code == '0') & rs.next():
+                    data_list.append(rs.get_row_data())
+                if data_list:
+                    new_df = pd.DataFrame(data_list, columns=rs.fields)
+                    # 补名称
+                    name = raw.loc[raw['code'] == code, 'name'].iloc[0] if len(raw[raw['code'] == code]) else ''
+                    new_df['name'] = name
+                    new_rows.append(new_df)
+            except Exception as e:
+                print(f"[下载] {code} 失败: {e}")
+
+        # 增量下载沪深300指数
+        index_df['date'] = pd.to_datetime(index_df['date'])
+        index_last = index_df['date'].max()
+        idx_start = (index_last + pd.Timedelta(days=1)).strftime('%Y-%m-%d')
+        if idx_start <= today_str:
+            try:
+                rs = bs.query_history_k_data_plus(
+                    "sh.000300",
+                    "date,code,open,high,low,close,volume,amount,pctChg",
+                    start_date=idx_start, end_date=today_str,
+                    frequency="d", adjustflag="2"
+                )
+                idx_list = []
+                while (rs.error_code == '0') & rs.next():
+                    idx_list.append(rs.get_row_data())
+                if idx_list:
+                    new_idx = pd.DataFrame(idx_list, columns=rs.fields)
+                    for col in ['open', 'high', 'low', 'close', 'volume', 'amount', 'pctChg']:
+                        new_idx[col] = pd.to_numeric(new_idx[col], errors='coerce')
+                    new_idx['date'] = pd.to_datetime(new_idx['date'])
+                    index_df = pd.concat([index_df, new_idx], ignore_index=True).drop_duplicates(subset='date', keep='last')
+                    index_df = index_df.sort_values('date').reset_index(drop=True)
+                    index_df.to_csv(INDEX_FILE, index=False, encoding='utf-8-sig')
+                    print(f"[下载] 指数新增 {len(new_idx)} 条")
+            except Exception as e:
+                print(f"[下载] 指数下载失败: {e}")
+
+        bs.logout()
+
+        if new_rows:
+            new_data = pd.concat(new_rows, ignore_index=True)
+            for col in ['open', 'high', 'low', 'close', 'volume', 'amount', 'turn', 'pctChg']:
+                new_data[col] = pd.to_numeric(new_data[col], errors='coerce')
+            new_data['date'] = pd.to_datetime(new_data['date'])
+            # 合并并去重
+            raw_updated = pd.concat([raw, new_data], ignore_index=True).drop_duplicates(subset=['code', 'date'], keep='last')
+            raw_updated = raw_updated.sort_values(['code', 'date']).reset_index(drop=True)
+            # 保存
+            raw_updated.to_csv(RAW_DATA_FILE, index=False, encoding='utf-8-sig')
+            print(f"[下载] 新增 {len(new_data)} 条行情记录")
+            return raw_updated, index_df, True
+
+        print(f"[下载] 无新数据（数据已是最新）")
+        return raw, index_df, False
+    except Exception as e:
+        print(f"[下载] 下载异常（继续用旧数据）: {e}")
+        return raw, index_df, False
+
+
 def refresh_all():
-    """核心：加载数据→计算因子→训练模型→预测"""
+    """核心：下载新数据→计算因子→训练模型→预测"""
     try:
         raw, index_df = load_data()
         if raw is None or index_df is None:
             return False
+
+        # 第一步：增量下载最新行情（失败则回退旧数据，不影响预测）
+        raw, index_df, downloaded = download_new_data(raw, index_df)
 
         features_df = compute_factors(raw, index_df)
         # 重新训练（每次更新都用全量数据训练）
