@@ -66,7 +66,8 @@ def fetch_news(code, max_news=NEWS_PER_STOCK):
                 'title': str(row.get('新闻标题', '')),
                 'time': str(row.get('发布时间', '')),
                 'source': str(row.get('文章来源', '')),
-                'content': str(row.get('新闻内容', ''))[:200],  # 截断，节省token
+                'content': str(row.get('新闻内容', ''))[:600],  # 抓取时存更多，供保存/追溯
+                'url': str(row.get('新闻链接', '')),
             }
             # 时间过滤
             try:
@@ -255,6 +256,7 @@ def _build_news_summary(news):
             'title': n.get('title', ''),
             'time': n.get('time', ''),
             'source': n.get('source', ''),
-            'content': n.get('content', '')[:150],  # 摘要
+            'content': n.get('content', '')[:600],  # 保存更完整的新闻内容
+            'url': n.get('url', ''),
         })
     return summary
