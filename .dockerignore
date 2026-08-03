@@ -1,0 +1,16 @@
+# 排除数据目录（部署后自动全量下载，不打包进镜像）
+data/
+bootstrap/
+
+# 缓存
+__pycache__/
+*.pyc
+
+# git
+.git/
+.gitignore
+
+# 本地文件
+*.log
+start.bat
+prepare_web_data.py

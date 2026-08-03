@@ -228,94 +228,20 @@ def load_data():
 # ================================================================
 # 持久卷数据初始化
 # ================================================================
-# bootstrap：git 仓库内的数据备份（不会被卷覆盖）
-# 首次部署时卷为空 → 从 bootstrap 复制到卷
-GIT_DATA_DIR = os.path.join(BASE_DIR, 'bootstrap')
+# 数据已改为 Railway 首次部署时全量拉取，不再使用 bootstrap
+GIT_DATA_DIR = os.path.join(BASE_DIR, 'bootstrap')  # 保留定义（无文件）
 GIT_MODEL_FILE = os.path.join(GIT_DATA_DIR, 'models', 'lgbm_model_enhanced.pkl')
-
-# bootstrap 里含的所有文件
-BOOTSTRAP_FILES = ['hs300_daily.csv.gz', 'index_hs300.csv', 'stock_industry.csv',
-                   'latest_prediction.csv', 'rank_ic.txt', 'last_update.txt']
-
 
 def ensure_data_dir():
     """
-    确保持久卷有数据。
-    无论 DATA_DIR 指向哪里（本地 ./data 或 Railway 挂载卷），
-    只要缺数据，就从 bootstrap 复制过去。
+    确保数据目录存在。
+    数据缺失时不再从 bootstrap 复制（已废弃），
+    由 refresh_all 触发全量下载。
     """
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(MODEL_DIR, exist_ok=True)
     os.makedirs(FEATURES_DIR, exist_ok=True)
-
-    # 数据目录非 bootstrap 时才需要复制（避免自复制）
-    if DATA_DIR == GIT_DATA_DIR:
-        return
-
-    # 检查原始数据是否缺失或损坏，缺/坏就从 bootstrap 复制
-    def _file_bad(path):
-        """检查文件是否存在且可读（非损坏）"""
-        if not os.path.exists(path):
-            return True
-        try:
-            with open(path, 'rb') as f:
-                f.read(100)  # 只读前100字节验证
-            return False
-        except Exception:
-            return True
-
-    def _csv_bad(path):
-        """检查CSV是否可正常解码"""
-        if not os.path.exists(path):
-            return True
-        try:
-            pd.read_csv(path, encoding='utf-8-sig', nrows=3)
-            return False
-        except Exception:
-            return True
-
-    def _gz_bad(path):
-        """检查gzip CSV是否可正常解码"""
-        if not os.path.exists(path):
-            return True
-        try:
-            pd.read_csv(path, encoding='utf-8-sig', nrows=3, compression='gzip')
-            return False
-        except Exception:
-            return True
-
-    to_fix = []
-    if _gz_bad(RAW_DATA_FILE):
-        to_fix.append('hs300_daily.csv.gz')
-    for fname in BOOTSTRAP_FILES[1:]:
-        if fname.endswith('.csv'):
-            if _csv_bad(os.path.join(DATA_DIR, fname)):
-                to_fix.append(fname)
-        elif fname.endswith('.txt'):
-            if _file_bad(os.path.join(DATA_DIR, fname)):
-                to_fix.append(fname)
-    if _file_bad(MODEL_FILE):
-        to_fix.append('models/lgbm_model_enhanced.pkl')
-
-    if to_fix:
-        print(f"[持久卷] 卷中数据缺失或损坏，从 bootstrap 修复: {to_fix}")
-        git_src = os.path.join(GIT_DATA_DIR, 'hs300_daily.csv.gz')
-        if os.path.exists(git_src) and _gz_bad(RAW_DATA_FILE):
-            shutil.copy2(git_src, RAW_DATA_FILE)
-        for fname in BOOTSTRAP_FILES[1:]:
-            src = os.path.join(GIT_DATA_DIR, fname)
-            dst = os.path.join(DATA_DIR, fname)
-            if os.path.exists(src) and (_file_bad(dst) or (fname.endswith('.csv') and _csv_bad(dst))):
-                try:
-                    shutil.copy2(src, dst)
-                except Exception:
-                    pass
-        if _file_bad(MODEL_FILE) and os.path.exists(GIT_MODEL_FILE):
-            os.makedirs(MODEL_DIR, exist_ok=True)
-            shutil.copy2(GIT_MODEL_FILE, MODEL_FILE)
-        print(f"[持久卷] 数据修复完成")
-    else:
-        print(f"[持久卷] 卷数据完整，无需复制")
+    return True
 
 
 def download_new_data(raw, index_df):
@@ -587,31 +513,17 @@ def ensure_ready():
             with open(MODEL_FILE, 'rb') as f:
                 _state['model'] = pickle.load(f)
         except Exception as e:
-            print(f"[ERROR] 模型加载失败: {e}，尝试从bootstrap修复")
+            print(f"[ERROR] 模型加载失败: {e}")
             _state['model'] = None
-            try:
-                if os.path.exists(GIT_MODEL_FILE):
-                    shutil.copy2(GIT_MODEL_FILE, MODEL_FILE)
-                    with open(MODEL_FILE, 'rb') as f:
-                        _state['model'] = pickle.load(f)
-                    print(f"[修复] 模型已从bootstrap恢复")
-            except Exception as e2:
-                print(f"[ERROR] 模型修复也失败: {e2}")
-                _state['model'] = None
 
     if _state['model'] is not None:
-        # 加载预测结果（失败则回退bootstrap）
+        # 加载预测结果（损坏则置空，触发刷新）
         pred_file = os.path.join(DATA_DIR, 'latest_prediction.csv')
-        if not os.path.exists(pred_file) or _file_encoding_bad(pred_file):
-            print(f"[修复] latest_prediction.csv 缺失或损坏，从bootstrap恢复")
-            boot_pred = os.path.join(GIT_DATA_DIR, 'latest_prediction.csv')
-            if os.path.exists(boot_pred):
-                shutil.copy2(boot_pred, pred_file)
         try:
             _state['last_prediction'] = pd.read_csv(
-                os.path.join(DATA_DIR, 'latest_prediction.csv'), encoding='utf-8-sig')
+                pred_file, encoding='utf-8-sig')
         except Exception as e:
-            print(f"[ERROR] latest_prediction.csv 仍无法读取: {e}")
+            print(f"[ERROR] latest_prediction.csv 无法读取: {e}")
             _state['last_prediction'] = None
         # 加载原始数据
         _state['raw_df'], _state['index_df'] = load_data()
