@@ -1,0 +1,242 @@
+/* 量化选股助手 - 前端逻辑 */
+
+/* ===== 常量 ===== */
+const API = {
+  select: '/api/select_stock',
+  predict: '/api/predict',
+  refresh: '/api/refresh',
+  report: '/api/report'
+};
+let ALL_CODES = []; // 供预测搜索提示
+
+/* ===== 工具 ===== */
+function fmtPct(v) {
+  v = parseFloat(v);
+  if (isNaN(v)) return '--';
+  const sign = v > 0 ? '+' : '';
+  return `${sign}${v.toFixed(2)}%`;
+}
+function pctClass(v) {
+  v = parseFloat(v);
+  if (isNaN(v)) return '';
+  return v >= 0 ? 'up' : 'down';
+}
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2500);
+}
+async function fetchJson(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('请求失败: ' + res.status);
+  return res.json();
+}
+
+/* ===== 页面切换 ===== */
+function switchPage(name) {
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.page === name));
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.getElementById('page-' + name).classList.add('active');
+  if (name === 'select') loadSelect();
+  if (name === 'report') loadReport();
+}
+
+/* ===== 首页看板 ===== */
+function renderDashboard() {
+  const idxPct = parseFloat(document.body.dataset.indexPct || '0');
+  const ic = parseFloat(document.body.dataset.ic || '0');
+  document.getElementById('indexClose').textContent = document.body.dataset.indexClose;
+  const idxPctEl = document.getElementById('indexPct');
+  idxPctEl.textContent = fmtPct(idxPct);
+  idxPctEl.className = 'card-sub ' + pctClass(idxPct);
+  document.getElementById('marketState').textContent = document.body.dataset.marketState;
+  document.getElementById('icValue').textContent = ic.toFixed(3);
+  document.getElementById('icLevel').textContent =
+    ic >= 0.05 ? '较强' : ic >= 0.03 ? '中等' : ic >= 0.02 ? '偏弱' : '失效';
+  document.getElementById('adviceValue').textContent = document.body.dataset.advice;
+  document.getElementById('dashDate').textContent = document.body.dataset.date;
+
+  // Top5
+  const rows = JSON.parse(decodeURIComponent(document.body.dataset.top5 || '[]'));
+  const tbody = document.querySelector('#dashTop5 tbody');
+  tbody.innerHTML = rows.map((r, i) => `
+    <tr onclick="searchCode('${r.code}')">
+      <td><span class="rank-badge ${i === 0 ? 'top' : ''}">${r.rank}</span></td>
+      <td>${r.code}</td>
+      <td class="up">${r.name}</td>
+      <td>${Number(r.close).toFixed(2)}</td>
+      <td class="${pctClass(r.predicted_return)}">${fmtPct(r.predicted_return)}</td>
+    </tr>`).join('');
+}
+
+/* ===== 智能选股 ===== */
+async function loadSelect() {
+  const topN = document.getElementById('fTopN').value;
+  const industry = document.getElementById('fIndustry').value;
+  const exclude = document.getElementById('fExcludeST').checked ? 'st' : '';
+  const url = `${API.select}?top_n=${topN}&industry=${encodeURIComponent(industry)}&exclude=${exclude}`;
+  const tbody = document.querySelector('#selectTable tbody');
+  tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-dim)">加载中...</td></tr>';
+  try {
+    const data = await fetchJson(url);
+    tbody.innerHTML = data.map((r, i) => `
+      <tr onclick="searchCode('${r.code}')">
+        <td><span class="rank-badge ${i === 0 ? 'top' : ''}">${r.rank}</span></td>
+        <td>${r.code}</td>
+        <td class="up">${r.name}</td>
+        <td>${r.industry || '--'}</td>
+        <td>${r.close}</td>
+        <td class="${pctClass(r.predicted_return)}">${fmtPct(r.predicted_return)}</td>
+        <td style="color:${r.confidence >= 80 ? 'var(--success)' : r.confidence >= 60 ? 'var(--gold)' : 'var(--down)'}">${r.confidence}</td>
+      </tr>`).join('');
+    ALL_CODES = data.map(r => ({ code: r.code, name: r.name }));
+  } catch (e) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--danger)">加载失败</td></tr>';
+  }
+}
+
+/* ===== 预测 ===== */
+async function loadPredict() {
+  const q = document.getElementById('searchInput').value.trim();
+  if (!q) { toast('请输入代码或名称'); return; }
+  const el = document.getElementById('predictResult');
+  el.style.display = 'none';
+  try {
+    const d = await fetchJson(`${API.predict}?code=${encodeURIComponent(q)}`);
+    document.getElementById('pName').textContent = d.name;
+    document.getElementById('pCode').textContent = d.code;
+    document.getElementById('pIndustry').textContent = d.industry || '';
+    const close = Number(d.close);
+    document.getElementById('pClose').textContent = close.toFixed(2);
+    const pct = document.getElementById('pPct');
+    pct.textContent = fmtPct(d.predicted_return);
+    pct.className = 'predict-pct ' + pctClass(d.predicted_return);
+    document.getElementById('pTarget').textContent = d.target;
+    document.getElementById('pOptimistic').textContent = d.optimistic;
+    document.getElementById('pConservative').textContent = d.conservative;
+    document.getElementById('pStop').textContent = d.stop_loss;
+    document.getElementById('pTake').textContent = d.take_profit;
+    renderPriceLadder(d);
+    el.style.display = 'block';
+  } catch (e) {
+    toast('未找到该股票，请检查代码或名称');
+  }
+}
+
+function renderPriceLadder(d) {
+  const container = document.getElementById('priceLadder');
+  container.innerHTML = '';
+  const vals = [
+    { label: '止损', v: d.stop_loss, color: 'var(--down)' },
+    { label: '保守', v: d.conservative, color: 'var(--text-dim)' },
+    { label: '当前', v: d.close, color: 'var(--accent)' },
+    { label: '目标', v: d.target, color: 'var(--up)' },
+    { label: '乐观', v: d.optimistic, color: 'var(--gold)' }
+  ];
+  const min = Math.min(...vals.map(x => x.v));
+  const max = Math.max(...vals.map(x => x.v));
+  const range = (max - min) || 1;
+  vals.forEach(dd => {
+    const div = document.createElement('div');
+    const pos = ((dd.v - min) / range) * 100;
+    div.style.left = pos + '%';
+    div.className = 'ladder-mark';
+    div.innerHTML = `<span>${dd.label}<br>${Number(dd.v).toFixed(2)}</span>`;
+    div.style.borderColor = dd.color;
+    div.style.color = dd.color;
+    container.appendChild(div);
+  });
+}
+
+/* ===== 预测报告 ===== */
+async function loadReport() {
+  const tbody = document.querySelector('#reportTable tbody');
+  tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--text-dim)">加载中...</td></tr>';
+  try {
+    const data = await fetchJson(API.report);
+    tbody.innerHTML = data.map((r, i) => `
+      <tr onclick="searchCode('${r.code}')">
+        <td><span class="rank-badge ${i === 0 ? 'top' : ''}">${r.rank}</span></td>
+        <td>${r.code}</td>
+        <td class="up">${r.name}</td>
+        <td>${r.industry || '--'}</td>
+        <td>${r.close}</td>
+        <td style="color:var(--up)">${r.target}</td>
+        <td class="${pctClass(r.predicted_return)}">${fmtPct(r.predicted_return)}</td>
+        <td style="color:var(--down)">${r.stop_loss}</td>
+        <td style="color:var(--up)">${r.take_profit}</td>
+      </tr>`).join('');
+  } catch (e) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--danger)">加载失败</td></tr>';
+  }
+}
+
+/* ===== 工具：跳转预测 ===== */
+function searchCode(code) {
+  const clean = code.replace(/^(sz|sh)\./, '');
+  document.getElementById('searchInput').value = clean;
+  switchPage('predict');
+  loadPredict();
+}
+
+/* ===== 导出CSV ===== */
+function exportCsv() {
+  const tbody = document.querySelector('#selectTable tbody');
+  const rows = [...tbody.querySelectorAll('tr')];
+  const csv = rows.map(tr =>
+    [...tr.querySelectorAll('td')].map(td => td.textContent.trim()).join(',')
+  ).join('\n');
+  download('选股结果.csv', csv);
+}
+function exportReport() {
+  const tbody = document.querySelector('#reportTable tbody');
+  const rows = [...tbody.querySelectorAll('tr')];
+  const csv = rows.map(tr =>
+    [...tr.querySelectorAll('td')].map(td => td.textContent.trim()).join(',')
+  ).join('\n');
+  download('预测报告.csv', csv);
+}
+function download(name, content) {
+  const blob = new Blob(["﻿" + content], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+/* ===== 手动刷新 ===== */
+async function refreshData() {
+  const btn = document.getElementById('btnRefresh');
+  btn.disabled = true;
+  toast('正在更新数据，请稍候（可能需要1-3分钟）...');
+  try {
+    await fetch(API.refresh, { method: 'POST' });
+    location.reload();
+  } catch (e) {
+    toast('更新失败');
+    btn.disabled = false;
+  }
+}
+
+/* ===== 初始化 ===== */
+document.querySelectorAll('.nav-item').forEach(n => {
+  n.addEventListener('click', () => switchPage(n.dataset.page));
+});
+document.getElementById('searchInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') loadPredict();
+});
+
+// 行业下拉
+try {
+  const industries = JSON.parse(decodeURIComponent(document.body.dataset.industries || '[]'));
+  const sel = document.getElementById('fIndustry');
+  industries.forEach(ind => {
+    const opt = document.createElement('option');
+    opt.value = ind; opt.textContent = ind;
+    sel.appendChild(opt);
+  });
+} catch (e) {}
+
+window.addEventListener('DOMContentLoaded', renderDashboard);

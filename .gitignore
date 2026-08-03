@@ -1,0 +1,10 @@
+# 缓存
+__pycache__/
+*.pyc
+
+# 训练中间产物（不需要部署，可重新生成）
+data/features/
+*.pkl.bak
+
+# 本地临时文件
+*.log

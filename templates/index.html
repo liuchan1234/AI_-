@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>量化选股助手</title>
+<link rel="stylesheet" href="/static/css/style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body data-date="{{ date }}" data-index-close="{{ index_close }}" data-index-pct="{{ index_pct }}"
+      data-market-state="{{ market_state }}" data-ic="{{ ic }}" data-advice="{{ advice }}"
+      data-last-update="{{ last_update }}" data-top5="{{ top5_json }}"
+      data-industries="{{ industries_json }}">
+<div class="app">
+  <!-- 侧边导航 -->
+  <aside class="sidebar" id="sidebar">
+    <div class="logo">
+      <span class="logo-icon">📊</span>
+      <span class="logo-text">量化助手</span>
+    </div>
+    <nav class="nav">
+      <a class="nav-item active" data-page="dashboard" href="#dashboard">
+        <span class="nav-icon">🏠</span><span>总览看板</span>
+      </a>
+      <a class="nav-item" data-page="select" href="#select">
+        <span class="nav-icon">🎯</span><span>智能选股</span>
+      </a>
+      <a class="nav-item" data-page="predict" href="#predict">
+        <span class="nav-icon">🔮</span><span>个股预测</span>
+      </a>
+      <a class="nav-item" data-page="report" href="#report">
+        <span class="nav-icon">📋</span><span>预测报告</span>
+      </a>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="update-info">
+        <span class="dot" id="updateDot"></span>
+        <span id="updateInfo">数据加载中...</span>
+      </div>
+      <button class="btn-refresh" id="btnRefresh" onclick="refreshData()">🔄 手动更新</button>
+    </div>
+  </aside>
+
+  <!-- 主内容 -->
+  <main class="main">
+    <!-- ===== 总览看板 ===== -->
+    <section class="page active" id="page-dashboard">
+      <header class="page-header">
+        <h1>总览看板</h1>
+        <div class="header-date" id="dashDate"></div>
+      </header>
+
+      <!-- 顶部指标卡 -->
+      <div class="cards">
+        <div class="card" id="cardIndex">
+          <div class="card-label">沪深300指数</div>
+          <div class="card-value" id="indexClose">--</div>
+          <div class="card-sub" id="indexPct">--</div>
+        </div>
+        <div class="card" id="cardMarket">
+          <div class="card-label">大盘状态</div>
+          <div class="card-value small" id="marketState">--</div>
+          <div class="card-sub">牛熊判断</div>
+        </div>
+        <div class="card" id="cardIc">
+          <div class="card-label">模型 IC</div>
+          <div class="card-value" id="icValue">--</div>
+          <div class="card-sub" id="icLevel">--</div>
+        </div>
+        <div class="card" id="cardAdvice">
+          <div class="card-label">操作建议</div>
+          <div class="card-value small" id="adviceValue">--</div>
+          <div class="card-sub" id="adviceSub">根据IC判断</div>
+        </div>
+      </div>
+
+      <!-- 今日Top5 -->
+      <div class="panel">
+        <div class="panel-header">
+          <h2>今日 Top 5 信号</h2>
+          <button class="btn-link" onclick="switchPage('select')">查看全部 →</button>
+        </div>
+        <table class="data-table" id="dashTop5">
+          <thead>
+            <tr><th>排名</th><th>代码</th><th>名称</th><th>现价</th><th>预测收益</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ===== 智能选股 ===== -->
+    <section class="page" id="page-select">
+      <header class="page-header">
+        <h1>智能选股</h1>
+      </header>
+
+      <!-- 筛选器 -->
+      <div class="filters">
+        <select id="fTopN" class="filter-select">
+          <option value="5">Top 5</option>
+          <option value="10" selected>Top 10</option>
+          <option value="15">Top 15</option>
+          <option value="20">Top 20</option>
+        </select>
+        <select id="fIndustry" class="filter-select">
+          <option value="全部">全部行业</option>
+        </select>
+        <div class="filter-check">
+          <input type="checkbox" id="fExcludeST">
+          <label for="fExcludeST">排除ST</label>
+        </div>
+        <button class="btn-primary" onclick="loadSelect()">筛选</button>
+        <button class="btn-ghost" onclick="exportCsv()">📥 导出CSV</button>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header"><h2>选股结果</h2></div>
+        <table class="data-table" id="selectTable">
+          <thead>
+            <tr><th>排名</th><th>代码</th><th>名称</th><th>行业</th><th>现价</th><th>预测收益</th><th>置信度</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ===== 个股预测 ===== -->
+    <section class="page" id="page-predict">
+      <header class="page-header">
+        <h1>个股预测</h1>
+      </header>
+      <div class="search-bar">
+        <input type="text" id="searchInput" placeholder="输入股票代码或名称，如 300476 或 胜宏科技">
+        <button class="btn-primary" onclick="loadPredict()">🔍 查询</button>
+      </div>
+      <div class="panel" id="predictResult" style="display:none">
+        <div class="predict-head">
+          <div>
+            <h2 id="pName">--</h2>
+            <span class="predict-code" id="pCode"></span>
+            <span class="tag-industry" id="pIndustry"></span>
+          </div>
+          <div class="predict-price-block">
+            <div class="predict-current" id="pClose">--</div>
+            <div class="predict-pct" id="pPct"></div>
+          </div>
+        </div>
+        <!-- 价格区间图 -->
+        <div class="price-ladder" id="priceLadder"></div>
+        <div class="predict-metrics">
+          <div class="metric"><div class="m-label">目标价</div><div class="m-value up" id="pTarget">--</div></div>
+          <div class="metric"><div class="m-label">乐观价</div><div class="m-value" id="pOptimistic">--</div></div>
+          <div class="metric"><div class="m-label">保守价</div><div class="m-value" id="pConservative">--</div></div>
+          <div class="metric"><div class="m-label">止损价</div><div class="m-value down" id="pStop">--</div></div>
+          <div class="metric"><div class="m-label">止盈价</div><div class="m-value up" id="pTake">--</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 预测报告 ===== -->
+    <section class="page" id="page-report">
+      <header class="page-header">
+        <h1>预测报告</h1>
+        <button class="btn-ghost" onclick="exportReport()">📥 导出CSV</button>
+      </header>
+      <div class="panel">
+        <table class="data-table" id="reportTable">
+          <thead>
+            <tr><th>排名</th><th>代码</th><th>名称</th><th>行业</th><th>现价</th>
+                <th>目标价</th><th>预测收益</th><th>止损</th><th>止盈</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="/static/js/app.js"></script>
+</body>
+</html>

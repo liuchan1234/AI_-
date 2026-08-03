@@ -1,0 +1,563 @@
+# -*- coding: utf-8 -*-
+"""
+量化选股助手 - Flask 后端
+功能：
+  - 每日自动更新数据
+  - 智能选股（基于LightGBM）
+  - 个股预测
+  - 持仓跟踪
+"""
+import os
+import sys
+import json
+import pickle
+import datetime
+import threading
+
+import pandas as pd
+import numpy as np
+
+sys.stdout.reconfigure(line_buffering=True)
+
+# ============ 路径 ============
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(BASE_DIR, 'data')
+FEATURES_DIR = os.path.join(BASE_DIR, 'data', 'features')
+MODEL_DIR = os.path.join(BASE_DIR, 'data', 'models')
+
+# 数据文件
+RAW_DATA_FILE = os.path.join(DATA_DIR, 'hs300_daily.csv')
+INDEX_FILE = os.path.join(DATA_DIR, 'index_hs300.csv')
+INDUSTRY_FILE = os.path.join(DATA_DIR, 'stock_industry.csv')
+FEATURES_FILE = os.path.join(FEATURES_DIR, 'features_enhanced.csv')
+MODEL_FILE = os.path.join(MODEL_DIR, 'lgbm_model_enhanced.pkl')
+
+# ============ 因子列表 ============
+BASE_FACTORS = [
+    'momentum_5', 'momentum_10', 'momentum_20', 'momentum_60',
+    'reversal_1', 'reversal_3',
+    'volatility_5', 'volatility_20', 'volatility_60', 'atr_20',
+    'volume_ratio_5', 'volume_ratio_20',
+    'turnover_mean_5', 'turnover_mean_20',
+    'price_position_20', 'price_position_60',
+    'ma_ratio_5', 'ma_ratio_20', 'ma_ratio_60'
+]
+EXTRA_FACTORS = [
+    'idx_mom_5', 'idx_mom_20', 'idx_mom_60', 'idx_above_ma20', 'idx_above_ma60',
+    'idx_market_state', 'idx_vol_20',
+    'excess_ret_1', 'excess_ret_5', 'excess_ret_20', 'beta_60',
+    'industry_ret_today', 'industry_mom_5', 'industry_mom_20',
+    'stock_vs_industry', 'stock_vs_industry_5', 'neutral_mom_20'
+]
+ALL_FACTORS = BASE_FACTORS + EXTRA_FACTORS
+
+
+# ================================================================
+# 数据计算核心
+# ================================================================
+def compute_factors(df, index_df):
+    """计算所有技术因子 + 指数因子 + 行业因子"""
+    df = df.copy()
+    df['date'] = pd.to_datetime(df['date'])
+    for col in ['open', 'high', 'low', 'close', 'volume', 'amount', 'turn', 'pctChg']:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors='coerce')
+    df = df.sort_values(['code', 'date'])
+
+    # --- 指数因子 ---
+    idx = index_df.copy()
+    idx['date'] = pd.to_datetime(idx['date'])
+    for col in ['close', 'pctChg']:
+        idx[col] = pd.to_numeric(idx[col], errors='coerce')
+    idx = idx.set_index('date')[['close', 'pctChg']].copy()
+    idx = idx.sort_index()
+    idx['idx_mom_5'] = idx['close'].pct_change(5)
+    idx['idx_mom_20'] = idx['close'].pct_change(20)
+    idx['idx_mom_60'] = idx['close'].pct_change(60)
+    idx['idx_ma20'] = idx['close'].rolling(20).mean()
+    idx['idx_ma60'] = idx['close'].rolling(60).mean()
+    idx['idx_above_ma20'] = (idx['close'] > idx['idx_ma20']).astype(float)
+    idx['idx_above_ma60'] = (idx['close'] > idx['idx_ma60']).astype(float)
+    idx['idx_market_state'] = np.where(
+        idx['close'] > idx['idx_ma20'], 1.0,
+        np.where(idx['close'] > idx['idx_ma60'], 0.5, 0.0)
+    )
+    idx['idx_vol_20'] = idx['pctChg'].rolling(20).std()
+    idx_daily = idx['pctChg'].rename('idx_daily_ret')
+
+    idx_factors = ['idx_mom_5', 'idx_mom_20', 'idx_mom_60', 'idx_above_ma20',
+                   'idx_above_ma60', 'idx_market_state', 'idx_vol_20']
+
+    df = df.merge(idx[idx_factors], left_on='date', right_index=True, how='left')
+    df = df.merge(idx_daily, left_on='date', right_index=True, how='left')
+
+    # 超额收益
+    df['excess_ret_1'] = df['pctChg'] - df['idx_daily_ret']
+    df['excess_ret_5'] = df['excess_ret_1'].rolling(5).sum()
+    df['excess_ret_20'] = df['excess_ret_1'].rolling(20).sum()
+
+    # --- 技术因子（按股票） ---
+    all_stocks = []
+    for code in df['code'].unique():
+        s = df[df['code'] == code].sort_values('date').copy()
+        s['momentum_5'] = s['close'].pct_change(5)
+        s['momentum_10'] = s['close'].pct_change(10)
+        s['momentum_20'] = s['close'].pct_change(20)
+        s['momentum_60'] = s['close'].pct_change(60)
+        s['reversal_1'] = s['close'].pct_change(1)
+        s['reversal_3'] = s['close'].pct_change(3)
+        s['volatility_5'] = s['close'].pct_change().rolling(5).std()
+        s['volatility_20'] = s['close'].pct_change().rolling(20).std()
+        s['volatility_60'] = s['close'].pct_change().rolling(60).std()
+        s['atr_20'] = s['pctChg'].abs().rolling(20).mean()
+        s['volume_ratio_5'] = s['volume'] / s['volume'].rolling(5).mean()
+        s['volume_ratio_20'] = s['volume'] / s['volume'].rolling(20).mean()
+        s['turnover_mean_5'] = s['turn'].rolling(5).mean()
+        s['turnover_mean_20'] = s['turn'].rolling(20).mean()
+        s['high_20'] = s['high'].rolling(20).max()
+        s['low_20'] = s['low'].rolling(20).min()
+        s['price_position_20'] = (s['close'] - s['low_20']) / (s['high_20'] - s['low_20'] + 1e-9)
+        s['high_60'] = s['high'].rolling(60).max()
+        s['low_60'] = s['low'].rolling(60).min()
+        s['price_position_60'] = (s['close'] - s['low_60']) / (s['high_60'] - s['low_60'] + 1e-9)
+        s['ma_5'] = s['close'].rolling(5).mean()
+        s['ma_20'] = s['close'].rolling(20).mean()
+        s['ma_60'] = s['close'].rolling(60).mean()
+        s['ma_ratio_5'] = s['close'] / s['ma_5'] - 1
+        s['ma_ratio_20'] = s['close'] / s['ma_20'] - 1
+        s['ma_ratio_60'] = s['close'] / s['ma_60'] - 1
+        # beta
+        cov = s['pctChg'].rolling(60).cov(s['idx_daily_ret'])
+        var = s['idx_daily_ret'].rolling(60).var()
+        s['beta_60'] = cov / var
+        all_stocks.append(s)
+
+    df = pd.concat(all_stocks, ignore_index=True)
+
+    # --- 行业因子（需 industry 列） ---
+    if 'industry' in df.columns:
+        df['industry'] = df['industry'].fillna('未知')
+        df['industry_ret_today'] = df.groupby(['date', 'industry'])['pctChg'].transform('mean')
+        df['industry_mom_5'] = df.groupby('industry')['close'].transform(lambda x: x.pct_change(5))
+        df['industry_mom_20'] = df.groupby('industry')['close'].transform(lambda x: x.pct_change(20))
+        df['stock_vs_industry'] = df['pctChg'] - df['industry_ret_today']
+        df['stock_vs_industry_5'] = df.groupby('code')['stock_vs_industry'].transform(
+            lambda x: x.rolling(5).sum()
+        )
+        df['neutral_mom_20'] = df['momentum_20'] - df['industry_mom_20']
+    else:
+        for c in ['industry_ret_today', 'industry_mom_5', 'industry_mom_20',
+                  'stock_vs_industry', 'stock_vs_industry_5', 'neutral_mom_20']:
+            df[c] = np.nan
+
+    # 预测标签
+    if 'future_return_10' not in df.columns:
+        df['future_return_10'] = df.groupby('code')['close'].pct_change(10).shift(-10)
+
+    return df
+
+
+def prepare_features(df):
+    """生成可直接训练/预测的特征表"""
+    output_cols = ['date', 'code', 'name', 'industry', 'close'] + ALL_FACTORS + ['future_return_10']
+    available = [c for c in output_cols if c in df.columns]
+    clean = df[available].copy()
+    clean = clean.dropna(subset=ALL_FACTORS)
+    return clean
+
+
+def train_model(features_df, factors=ALL_FACTORS):
+    """训练LightGBM模型（用2020-2024训练，保留完整历史特征）"""
+    import lightgbm as lgb
+    train = features_df[features_df['date'] <= '2024-12-31']
+    test = features_df[features_df['date'] >= '2025-01-01']
+    if len(train) == 0 or len(test) == 0:
+        return None
+
+    X_train = train[factors]
+    y_train = train['future_return_10']
+    X_test = test[factors]
+    y_test = test['future_return_10']
+
+    model = lgb.LGBMRegressor(
+        n_estimators=200, max_depth=5, num_leaves=31,
+        learning_rate=0.05, min_child_samples=100,
+        subsample=0.8, colsample_bytree=0.8,
+        reg_alpha=0.1, reg_lambda=0.1,
+        random_state=42, n_jobs=-1, verbose=-1
+    )
+    model.fit(X_train, y_train)
+
+    # 记录测试期IC
+    pred = model.predict(X_test)
+    test_copy = test.copy()
+    test_copy['pred'] = pred
+    rank_ics = []
+    for date, grp in test_copy.groupby('date'):
+        if len(grp) >= 5:
+            r = grp['pred'].rank().corr(grp['future_return_10'].rank(), method='spearman')
+            if not np.isnan(r):
+                rank_ics.append(r)
+    rank_ic = float(np.mean(rank_ics)) if rank_ics else 0.0
+    return model, rank_ic
+
+
+# ================================================================
+# 全局状态
+# ================================================================
+_state = {
+    'raw_df': None,
+    'index_df': None,
+    'model': None,
+    'last_prediction': None,
+    'last_update': None,
+    'rank_ic': None,
+}
+
+
+def load_data():
+    """加载原始数据"""
+    raw = pd.read_csv(RAW_DATA_FILE, encoding='utf-8-sig') if os.path.exists(RAW_DATA_FILE) else None
+    index_df = pd.read_csv(INDEX_FILE, encoding='utf-8-sig') if os.path.exists(INDEX_FILE) else None
+    return raw, index_df
+
+
+def refresh_all():
+    """核心：加载数据→计算因子→训练模型→预测"""
+    try:
+        raw, index_df = load_data()
+        if raw is None or index_df is None:
+            return False
+
+        features_df = compute_factors(raw, index_df)
+        # 重新训练（每次更新都用全量数据训练）
+        result = train_model(features_df)
+        if result is None:
+            return False
+        model, rank_ic = result
+
+        # 最新一天预测
+        latest_date = features_df['date'].max()
+        latest = features_df[features_df['date'] == latest_date]
+        X = latest[ALL_FACTORS]
+        preds = model.predict(X)
+        latest = latest.copy()
+        latest['predicted_return'] = preds
+        latest = latest.sort_values('predicted_return', ascending=False).reset_index(drop=True)
+        latest['rank'] = latest.index + 1
+
+        # 保存模型和数据（不保存 features_enhanced.csv，避免388MB占用）
+        os.makedirs(MODEL_DIR, exist_ok=True)
+        with open(MODEL_FILE, 'wb') as f:
+            pickle.dump(model, f)
+        latest.to_csv(os.path.join(DATA_DIR, 'latest_prediction.csv'), index=False, encoding='utf-8-sig')
+
+        _state['raw_df'] = raw
+        _state['index_df'] = index_df
+        _state['model'] = model
+        _state['last_prediction'] = latest
+        _state['last_update'] = datetime.datetime.now()
+        _state['rank_ic'] = rank_ic
+
+        # 缓存到文件（便于下次启动恢复）
+        try:
+            with open(os.path.join(DATA_DIR, 'rank_ic.txt'), 'w') as f:
+                f.write(str(rank_ic))
+            with open(os.path.join(DATA_DIR, 'last_update.txt'), 'w') as f:
+                f.write(_state['last_update'].strftime('%Y-%m-%d %H:%M:%S'))
+        except Exception:
+            pass
+        return True
+    except Exception as e:
+        print(f"[ERROR] refresh_all: {e}")
+        return False
+
+
+def ensure_ready():
+    """确保数据/模型已加载，若没有则刷新"""
+    if _state['model'] is None and os.path.exists(MODEL_FILE):
+        try:
+            with open(MODEL_FILE, 'rb') as f:
+                _state['model'] = pickle.load(f)
+            if os.path.exists(os.path.join(DATA_DIR, 'latest_prediction.csv')):
+                _state['last_prediction'] = pd.read_csv(
+                    os.path.join(DATA_DIR, 'latest_prediction.csv'), encoding='utf-8-sig')
+            _state['raw_df'], _state['index_df'] = load_data()
+            # 从缓存恢复IC（若无缓存，用特征表重算）
+            _state['rank_ic'] = _load_cached_rank_ic()
+            _state['last_update'] = _load_last_update()
+        except Exception as e:
+            print(f"[ERROR] ensure_ready load: {e}")
+    if _state['model'] is None:
+        return refresh_all()
+    return True
+
+
+def _load_cached_rank_ic():
+    """从缓存文件读取Rank IC"""
+    ic_file = os.path.join(DATA_DIR, 'rank_ic.txt')
+    if os.path.exists(ic_file):
+        try:
+            with open(ic_file, 'r') as f:
+                return float(f.read().strip())
+        except Exception:
+            pass
+    return None
+
+
+def _load_last_update():
+    """读取上次更新时间"""
+    ts_file = os.path.join(DATA_DIR, 'last_update.txt')
+    if os.path.exists(ts_file):
+        try:
+            with open(ts_file, 'r') as f:
+                return datetime.datetime.strptime(f.read().strip(), '%Y-%m-%d %H:%M:%S')
+        except Exception:
+            pass
+    return None
+
+
+# ================================================================
+# Flask App
+# ================================================================
+from flask import Flask, render_template, jsonify, request
+from flask_cors import CORS
+
+app = Flask(__name__)
+CORS(app)
+
+# 确保启动时数据就绪
+@app.before_request
+def before_request():
+    ensure_ready()
+
+# 全局各页面共享的 data
+def get_summary():
+    """首页看板数据"""
+    if _state['last_prediction'] is None:
+        return {}
+    latest = _state['last_prediction']
+    idx = _state['index_df']
+    idx_d = idx.copy()
+    idx_d['date'] = pd.to_datetime(idx_d['date'])
+    idx_d = idx_d.sort_values('date')
+    last_idx_row = idx_d.iloc[-1]
+
+    ic = _state['rank_ic'] or 0
+    # 建议仓位
+    if ic >= 0.05:
+        advice = "可加大仓位(5-10只)"
+        adv_level = "high"
+    elif ic >= 0.03:
+        advice = "正常仓位(3-5只)"
+        adv_level = "mid"
+    elif ic >= 0.02:
+        advice = "轻仓试探(1-2只)"
+        adv_level = "low"
+    else:
+        advice = "建议观望/空仓"
+        adv_level = "danger"
+
+    # 大盘状态
+    if last_idx_row.get('close', 0) > (idx_d['close'].rolling(20).mean().iloc[-1] if len(idx_d)>20 else 0):
+        market_state = "牛 (指数在20日线上)"
+    else:
+        market_state = "熊/震荡 (指数在20日线下)"
+
+    top5 = latest.head(5)[['rank', 'code', 'name', 'close', 'predicted_return']].to_dict('records')
+
+    return {
+        'date': idx_d['date'].max().strftime('%Y-%m-%d'),
+        'index_close': round(float(last_idx_row['close']), 2),
+        'index_pct': round(float(last_idx_row.get('pctChg', 0)), 2),
+        'market_state': market_state,
+        'ic': round(ic, 4),
+        'advice': advice,
+        'adv_level': adv_level,
+        'last_update': _state['last_update'].strftime('%Y-%m-%d %H:%M') if _state['last_update'] else '-',
+        'top5': top5,
+    }
+
+
+@app.route('/')
+def index():
+    s = get_summary()
+    import json as _json
+    # 行业列表（供筛选下拉）
+    industries = []
+    if _state['raw_df'] is not None and 'industry' in _state['raw_df'].columns:
+        industries = sorted(_state['raw_df']['industry'].dropna().unique().tolist())
+    kwargs = {
+        'date': s.get('date', ''),
+        'index_close': s.get('index_close', '--'),
+        'index_pct': s.get('index_pct', 0),
+        'market_state': s.get('market_state', '--'),
+        'ic': s.get('ic', 0),
+        'advice': s.get('advice', '--'),
+        'last_update': s.get('last_update', '-'),
+        'top5_json': _json.dumps(s.get('top5', []), ensure_ascii=False),
+        'industries_json': _json.dumps(industries, ensure_ascii=False),
+    }
+    return render_template('index.html', **kwargs)
+
+
+@app.route('/api/select_stock')
+def api_select_stock():
+    """智能选股API"""
+    if _state['last_prediction'] is None:
+        return jsonify({'error': 'no data'}), 500
+    latest = _state['last_prediction']
+    top_n = int(request.args.get('top_n', 10))
+    min_conf = float(request.args.get('min_conf', 0.0))
+    industry = request.args.get('industry', '')
+    exclude = request.args.get('exclude', '')
+
+    df = latest.copy()
+    if industry and industry != '全部':
+        df = df[df['industry'] == industry]
+    if exclude == 'st' and 'name' in df.columns:
+        df = df[~df['name'].astype(str).str.contains('ST', na=False)]
+
+    df = df.head(top_n)
+    # 置信度：用预测的极端程度模拟（超出训练范围判定见optimization_2）
+    conf = [min(95, 55 + abs(x) * 300) for x in df['predicted_return']]
+
+    records = [{
+        'rank': i + 1,
+        'code': r['code'],
+        'name': r['name'],
+        'close': round(float(r['close']), 2),
+        'predicted_return': round(float(r['predicted_return']) * 100, 2),
+        'confidence': round(min(conf[i], 99), 0),
+        'industry': r.get('industry', ''),
+    } for i, (idx, r) in enumerate(df.iterrows())]
+
+    return jsonify(records)
+
+
+@app.route('/api/predict')
+def api_predict():
+    """个股预测API"""
+    code = request.args.get('code', '')
+    if _state['last_prediction'] is None:
+        return jsonify({'error': 'no data'}), 500
+    latest = _state['last_prediction']
+    match = latest[latest['code'].astype(str).str.contains(code, na=False)]
+    if len(match) == 0:
+        match = latest[latest['name'].astype(str).str.contains(code, na=False)]
+    if len(match) == 0:
+        return jsonify({'error': 'not found'}), 404
+    row = match.iloc[0]
+    cur = float(row['close'])
+    pred = float(row['predicted_return'])
+    target = cur * (1 + pred)
+    optimistic = cur * (1 + pred * 1.3)
+    conservative = cur * (1 + pred * 0.5)
+    stop_loss = cur * 0.95
+    take_profit = cur * 1.08
+
+    return jsonify({
+        'code': row['code'],
+        'name': row['name'],
+        'industry': row.get('industry', ''),
+        'close': round(cur, 2),
+        'predicted_return': round(pred * 100, 2),
+        'target': round(target, 2),
+        'optimistic': round(optimistic, 2),
+        'conservative': round(conservative, 2),
+        'stop_loss': round(stop_loss, 2),
+        'take_profit': round(take_profit, 2),
+    })
+
+
+@app.route('/api/refresh', methods=['POST'])
+def api_refresh():
+    ok = refresh_all()
+    if ok:
+        return jsonify({'status': 'ok', 'rank_ic': _state['rank_ic']})
+    return jsonify({'status': 'error'}), 500
+
+
+@app.route('/api/report')
+def api_report():
+    """生成预测报告（目标价/止损止盈）"""
+    if _state['last_prediction'] is None:
+        return jsonify({'error': 'no data'}), 500
+    latest = _state['last_prediction']
+    records = []
+    for i, (idx, row) in enumerate(latest.head(10).iterrows()):
+        cur = float(row['close'])
+        pred = float(row['predicted_return'])
+        records.append({
+            'rank': i + 1,
+            'code': row['code'],
+            'name': row['name'],
+            'industry': row.get('industry', ''),
+            'close': round(cur, 2),
+            'target': round(cur * (1 + pred), 2),
+            'predicted_return': round(pred * 100, 2),
+            'stop_loss': round(cur * 0.95, 2),
+            'take_profit': round(cur * 1.08, 2),
+        })
+    return jsonify(records)
+
+
+def make_data_ready():
+    """尝试准备好数据（首次运行生成）"""
+    os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(FEATURES_DIR, exist_ok=True)
+    os.makedirs(MODEL_DIR, exist_ok=True)
+
+
+# ============ 每日自动更新（定时器） ============
+def start_scheduler():
+    """启动每日自动更新调度器
+    每天 18:30 更新数据（A股收盘后）
+    若部署到 Railway，也可改用 Railway 自带 cron
+    """
+    try:
+        from apscheduler.schedulers.background import BackgroundScheduler
+        from apscheduler.triggers.cron import CronTrigger
+
+        sched = BackgroundScheduler()
+        # 每个交易日 18:30 自动更新
+        sched.add_job(
+            refresh_all,
+            CronTrigger(day_of_week='mon-fri', hour=18, minute=30),
+            id='daily_refresh',
+            replace_existing=True,
+            max_instances=1
+        )
+        # 启动时如果没数据，延迟5秒自动刷新
+        sched.add_job(
+            refresh_all,
+            'date',
+            run_date=datetime.datetime.now() + datetime.timedelta(seconds=5),
+            id='startup_refresh',
+            max_instances=1
+        )
+        sched.start()
+        print("[定时器] 已启动：每天18:30自动更新数据")
+        return sched
+    except Exception as e:
+        print(f"[定时器] 启动失败（可忽略，不影响手动更新）: {e}")
+        return None
+
+
+if __name__ == '__main__':
+    make_data_ready()
+    # 启动时先尝试准备数据（如果已有缓存就直接用）
+    try:
+        ensure_ready()
+        print(f"[就绪] 已加载模型，Rank IC = {_state.get('rank_ic')}")
+    except Exception as e:
+        print(f"[WARN] 启动数据准备失败: {e}")
+
+    # 启动定时自动更新
+    scheduler = start_scheduler()
+
+    print("\n" + "="*50)
+    print("量化选股助手已启动")
+    print("访问: http://localhost:5000")
+    print("="*50)
+    app.run(host='0.0.0.0', port=5000, debug=False)
