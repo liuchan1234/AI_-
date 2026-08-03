@@ -202,7 +202,17 @@ def train_model(features_df, factors=ALL_FACTORS):
             if not np.isnan(r):
                 rank_ics.append(r)
     rank_ic = float(np.mean(rank_ics)) if rank_ics else 0.0
-    return model, rank_ic
+
+    # 计算训练期因子范围（用于置信度评估）
+    factor_ranges = {}
+    for f in factors:
+        factor_ranges[f] = {
+            'min': float(train[f].min()),
+            'max': float(train[f].max()),
+            'mean': float(train[f].mean()),
+            'std': float(train[f].std())
+        }
+    return model, rank_ic, factor_ranges
 
 
 # ================================================================
@@ -215,6 +225,7 @@ _state = {
     'last_prediction': None,
     'last_update': None,
     'rank_ic': None,
+    'factor_ranges': None,
 }
 
 
@@ -473,7 +484,7 @@ def refresh_all():
         result = train_model(features_df)
         if result is None:
             return False
-        model, rank_ic = result
+        model, rank_ic, factor_ranges = result
 
         # 最新一天预测
         latest_date = features_df['date'].max()
@@ -497,6 +508,7 @@ def refresh_all():
         _state['last_prediction'] = latest
         _state['last_update'] = datetime.datetime.now()
         _state['rank_ic'] = rank_ic
+        _state['factor_ranges'] = factor_ranges
 
         # 缓存到文件（便于下次启动恢复）
         try:
@@ -504,6 +516,9 @@ def refresh_all():
                 f.write(str(rank_ic))
             with open(os.path.join(DATA_DIR, 'last_update.txt'), 'w') as f:
                 f.write(_state['last_update'].strftime('%Y-%m-%d %H:%M:%S'))
+            # 保存因子范围（置信度用）
+            with open(os.path.join(DATA_DIR, 'factor_ranges.json'), 'w') as f:
+                json.dump(factor_ranges, f)
         except Exception:
             pass
         return True
@@ -539,6 +554,50 @@ def _start_background_refresh():
     t.start()
 
 
+def calculate_confidence(row, factor_ranges):
+    """
+    计算真正的预测置信度（0-100）
+    原理：检查当前特征是否在训练数据范围内
+    - 在范围内 → 高置信（模型熟悉的情况）
+    - 超出范围 → 低置信（模型在"没见过的情况"里预测）
+    """
+    if not factor_ranges:
+        return 50  # 无因子范围数据，给个中性值
+
+    scores = []
+    for f, stats in factor_ranges.items():
+        if f not in row.index:
+            continue
+        value = row[f]
+        if pd.isna(value):
+            continue
+        fmin = stats['min']
+        fmax = stats['max']
+        fmean = stats['mean']
+        fstd = stats['std']
+
+        # 范围检查：是否在训练范围内
+        if fmin <= value <= fmax:
+            range_score = 100
+        else:
+            # 超出范围，按超出多少个标准差扣分
+            if value < fmin:
+                distance = (fmin - value) / (fstd if fstd > 0 else 1)
+            else:
+                distance = (value - fmax) / (fstd if fstd > 0 else 1)
+            range_score = max(0, 100 - distance * 25)  # 每超出1个std扣25分
+
+        # 极端值检查：远离均值（即使范围内也降低置信）
+        z_score = abs(value - fmean) / (fstd if fstd > 0 else 1)
+        extreme_penalty = max(0, z_score - 3) * 10  # 超过3个std开始扣分
+
+        scores.append(min(range_score, max(0, 100 - extreme_penalty)))
+
+    if not scores:
+        return 50
+    return round(float(np.mean(scores)), 0)
+
+
 def ensure_ready():
     """确保数据/模型已加载，若没有则刷新"""
     if _state['model'] is None and os.path.exists(MODEL_FILE):
@@ -550,6 +609,14 @@ def ensure_ready():
             _state['model'] = None
 
     if _state['model'] is not None:
+        # 加载因子范围（置信度用）
+        ranges_file = os.path.join(DATA_DIR, 'factor_ranges.json')
+        if os.path.exists(ranges_file):
+            try:
+                with open(ranges_file, 'r') as f:
+                    _state['factor_ranges'] = json.load(f)
+            except Exception:
+                _state['factor_ranges'] = None
         # 加载预测结果（损坏则置空，触发刷新）
         pred_file = os.path.join(DATA_DIR, 'latest_prediction.csv')
         try:
@@ -717,16 +784,15 @@ def api_select_stock():
         df = df[~df['name'].astype(str).str.contains('ST', na=False)]
 
     df = df.head(top_n)
-    # 置信度：用预测的极端程度模拟（超出训练范围判定见optimization_2）
-    conf = [min(95, 55 + abs(x) * 300) for x in df['predicted_return']]
-
+    # 真正的置信度：检查特征是否在训练范围内
+    factor_ranges = _state.get('factor_ranges')
     records = [{
         'rank': i + 1,
         'code': r['code'],
         'name': r['name'],
         'close': round(float(r['close']), 2),
         'predicted_return': round(float(r['predicted_return']) * 100, 2),
-        'confidence': round(min(conf[i], 99), 0),
+        'confidence': int(calculate_confidence(r, factor_ranges)),
         'industry': r.get('industry', ''),
     } for i, (idx, r) in enumerate(df.iterrows())]
 
