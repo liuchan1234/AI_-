@@ -118,15 +118,34 @@
       <div class="panel">
         <div class="panel-header"><h2>选股结果</h2>
           <span class="tag-warning">⚠️ 预测收益 = 未来10个交易日累计</span>
+          <button class="btn-ghost" onclick="runAiAnalyze()" id="btnAiAnalyze">🤖 AI新闻分析</button>
         </div>
         <table class="data-table" id="selectTable">
           <thead>
-            <tr><th>排名</th><th>代码</th><th>名称</th><th>行业</th><th>现价</th><th>预测收益</th><th>置信度</th></tr>
+            <tr><th>排名</th><th>代码</th><th>名称</th><th>行业</th><th>现价</th><th>预测收益</th><th>置信度</th><th>AI风险</th><th></th></tr>
           </thead>
           <tbody></tbody>
         </table>
+        <div class="ai-status" id="aiStatus"></div>
       </div>
     </section>
+
+    <!-- ===== AI 对话弹窗 ===== -->
+    <div class="modal-overlay" id="chatModal" style="display:none">
+      <div class="modal">
+        <div class="modal-header">
+          <h3 id="chatStockName">AI 新闻分析</h3>
+          <button class="modal-close" onclick="closeChat()">✕</button>
+        </div>
+        <div class="chat-box" id="chatBox">
+          <div class="chat-msg ai">我是AI新闻助手，可以追问这只股票的具体风险或利好。例如："有什么利空？"</div>
+        </div>
+        <div class="chat-input-row">
+          <input type="text" id="chatInput" placeholder="输入问题，如：为什么回避？有什么风险？">
+          <button class="btn-primary" onclick="sendChat()">发送</button>
+        </div>
+      </div>
+    </div>
 
     <!-- ===== 个股预测 ===== -->
     <section class="page" id="page-predict">

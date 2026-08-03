@@ -18,6 +18,14 @@ import threading
 import pandas as pd
 import numpy as np
 
+# AI 新闻分析（模块在 ai_news.py）
+try:
+    import ai_news
+    AI_ENABLED = True
+except Exception as e:
+    print(f"[AI] 新闻分析模块导入失败: {e}")
+    AI_ENABLED = False
+
 sys.stdout.reconfigure(line_buffering=True)
 
 # ============ 路径 ============
@@ -226,6 +234,8 @@ _state = {
     'last_update': None,
     'rank_ic': None,
     'factor_ranges': None,
+    'ai_results': None,      # AI新闻分析结果 {code: {...}}
+    'ai_status': '未分析',   # AI分析状态
 }
 
 
@@ -617,6 +627,16 @@ def ensure_ready():
                     _state['factor_ranges'] = json.load(f)
             except Exception:
                 _state['factor_ranges'] = None
+        # 加载AI新闻分析结果（如有）
+        ai_file = os.path.join(DATA_DIR, 'ai_results.json')
+        if os.path.exists(ai_file):
+            try:
+                with open(ai_file, 'r', encoding='utf-8') as f:
+                    ai_data = json.load(f)
+                _state['ai_results'] = ai_data.get('results', {})
+                _state['ai_status'] = ai_data.get('status', '已完成')
+            except Exception:
+                _state['ai_results'] = None
         # 加载预测结果（损坏则置空，触发刷新）
         pred_file = os.path.join(DATA_DIR, 'latest_prediction.csv')
         try:
@@ -843,6 +863,102 @@ def api_refresh():
     return jsonify({'status': 'error'}), 500
 
 
+# ================================================================
+# AI 新闻分析接口
+# ================================================================
+def _ai_analyze_top(top_n=10):
+    """后台分析Top N股票新闻（不阻塞请求）"""
+    if not AI_ENABLED:
+        _state['ai_status'] = 'AI模块不可用'
+        return
+
+    def worker():
+        if _state['last_prediction'] is None:
+            _state['ai_status'] = '无预测数据'
+            return
+        try:
+            _state['ai_status'] = '分析中...'
+            top = _state['last_prediction'].head(top_n)
+            stock_list = [{'code': r['code'], 'name': r['name']}
+                          for _, r in top.iterrows()]
+            results = ai_news.analyze_top_stocks(stock_list)
+            _state['ai_results'] = results
+            _state['ai_status'] = '已完成'
+            # 持久化到磁盘（卷），重启不丢
+            try:
+                with open(os.path.join(DATA_DIR, 'ai_results.json'), 'w', encoding='utf-8') as f:
+                    json.dump({'results': results, 'status': '已完成'}, f, ensure_ascii=False)
+            except Exception:
+                pass
+            _flog(f"[AI] Top{top_n}新闻分析完成")
+        except Exception as e:
+            _state['ai_status'] = f'分析失败: {e}'
+            _flog(f"[AI] 分析异常: {e}")
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+
+
+@app.route('/api/ai/analyze', methods=['POST'])
+def api_ai_analyze():
+    """触发AI分析Top N股票新闻"""
+    top_n = int(request.args.get('top_n', 10))
+    _ai_analyze_top(top_n)
+    return jsonify({'status': 'started'})
+
+
+@app.route('/api/ai/results')
+def api_ai_results():
+    """获取AI分析结果"""
+    return jsonify({
+        'status': _state.get('ai_status', '未分析'),
+        'results': _state.get('ai_results') or {}
+    })
+
+
+@app.route('/api/ai/chat', methods=['POST'])
+def api_ai_chat():
+    """AI对话：追问某只股票的新闻分析"""
+    if not AI_ENABLED:
+        return jsonify({'error': 'AI不可用'}), 500
+    data = request.get_json() or {}
+    code = data.get('code', '')
+    question = data.get('question', '')
+    if not code or not question:
+        return jsonify({'error': '缺少参数'}), 400
+
+    # 抓取该股新闻 + 已有分析结果做上下文
+    name = ''
+    if _state['last_prediction'] is not None:
+        match = _state['last_prediction'][_state['last_prediction']['code'] == code]
+        if len(match) > 0:
+            name = match.iloc[0]['name']
+
+    news = ai_news.fetch_news(code)
+    prev = (_state.get('ai_results') or {}).get(code, {})
+
+    news_text = ''
+    for i, n in enumerate(news[:8], 1):
+        news_text += f"{i}. 【{n.get('title','')}】{n.get('content','')}\n"
+
+    prompt = f'''你是资深A股分析师。以下是一只股票的新闻，用户会追问问题，请基于新闻回答。
+
+股票：{name}（{code}）
+近期新闻：
+{news_text}
+先前分析：{prev.get('reason','')} ({prev.get('verdict','中性')})
+
+用户问题：{question}
+
+请用中文简洁回答（100字以内），基于新闻事实，不要臆测。'''
+
+    try:
+        answer = ai_news.call_deepseek(prompt, max_tokens=300)
+        return jsonify({'answer': answer})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/report')
 def api_report():
     """生成预测报告（目标价/止损止盈）"""
@@ -885,9 +1001,17 @@ def start_scheduler():
         from apscheduler.triggers.cron import CronTrigger
 
         sched = BackgroundScheduler()
-        # 每个交易日 18:30 自动更新
+
+        # 每个交易日 18:30 自动更新数据 + 训练 + 预测
+        def _daily_job():
+            refresh_all()
+            # 更新完成后，自动触发 AI 新闻分析
+            if AI_ENABLED and _state['last_prediction'] is not None:
+                _flog("[AI] 每日更新完成，开始AI新闻分析...")
+                _ai_analyze_top(10)
+
         sched.add_job(
-            refresh_all,
+            _daily_job,
             CronTrigger(day_of_week='mon-fri', hour=18, minute=30),
             id='daily_refresh',
             replace_existing=True,
@@ -904,7 +1028,7 @@ def start_scheduler():
             max_instances=1
         )
         sched.start()
-        print("[定时器] 已启动：每天18:30自动更新数据")
+        print("[定时器] 已启动：每天18:30自动更新数据 + AI新闻分析")
         return sched
     except Exception as e:
         print(f"[定时器] 启动失败（可忽略，不影响手动更新）: {e}")

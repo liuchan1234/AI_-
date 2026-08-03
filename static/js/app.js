@@ -5,7 +5,10 @@ const API = {
   select: '/api/select_stock',
   predict: '/api/predict',
   refresh: '/api/refresh',
-  report: '/api/report'
+  report: '/api/report',
+  aiAnalyze: '/api/ai/analyze',
+  aiResults: '/api/ai/results',
+  aiChat: '/api/ai/chat'
 };
 let ALL_CODES = []; // 供预测搜索提示
 
@@ -77,10 +80,20 @@ async function loadSelect() {
   const exclude = document.getElementById('fExcludeST').checked ? 'st' : '';
   const url = `${API.select}?top_n=${topN}&industry=${encodeURIComponent(industry)}&exclude=${exclude}`;
   const tbody = document.querySelector('#selectTable tbody');
-  tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-dim)">加载中...</td></tr>';
+  tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--text-dim)">加载中...</td></tr>';
   try {
-    const data = await fetchJson(url);
-    tbody.innerHTML = data.map((r, i) => `
+    // 并行获取选股结果 + AI分析结果
+    const [data, aiRes] = await Promise.all([
+      fetchJson(url),
+      fetchJson(API.aiResults).catch(() => ({ results: {} }))
+    ]);
+    const aiResults = aiRes.results || {};
+    tbody.innerHTML = data.map((r, i) => {
+      const ai = aiResults[r.code] || {};
+      const aiTag = ai.verdict
+        ? `<span class="ai-tag ai-${ai.verdict}">${ai.verdict}</span>`
+        : '<span style="color:var(--text-dim)">--</span>';
+      return `
       <tr onclick="searchCode('${r.code}')">
         <td><span class="rank-badge ${i === 0 ? 'top' : ''}">${r.rank}</span></td>
         <td>${r.code}</td>
@@ -89,11 +102,72 @@ async function loadSelect() {
         <td>${r.close}</td>
         <td class="${pctClass(r.predicted_return)}">${fmtPct(r.predicted_return)}</td>
         <td style="color:${r.confidence >= 80 ? 'var(--success)' : r.confidence >= 60 ? 'var(--gold)' : 'var(--down)'}">${r.confidence}</td>
-      </tr>`).join('');
+        <td>${aiTag}</td>
+        <td><button class="ai-btn-detail" onclick="event.stopPropagation();openChat('${r.code}','${r.name}')">💬 追问</button></td>
+      </tr>`;
+    }).join('');
     ALL_CODES = data.map(r => ({ code: r.code, name: r.name }));
+    const aiStatusEl = document.getElementById('aiStatus');
+    aiStatusEl.textContent = aiRes.status ? `🤖 AI新闻分析：${aiRes.status}` : '';
   } catch (e) {
-    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--danger)">加载失败</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--danger)">加载失败</td></tr>';
   }
+}
+
+/* ===== AI 新闻分析 ===== */
+async function runAiAnalyze() {
+  const btn = document.getElementById('btnAiAnalyze');
+  const st = document.getElementById('aiStatus');
+  btn.disabled = true;
+  st.textContent = '🤖 AI 正在分析 Top 10 新闻（约1-2分钟）...';
+  try {
+    await fetch(API.aiAnalyze + '?top_n=10', { method: 'POST' });
+    toast('AI分析已开始，稍后自动刷新');
+    setTimeout(loadSelect, 15000);
+    setTimeout(loadSelect, 40000);
+    setTimeout(loadSelect, 90000);
+  } catch (e) {
+    st.textContent = 'AI分析触发失败';
+  }
+  btn.disabled = false;
+}
+
+let currentChatCode = '';
+let currentChatName = '';
+function openChat(code, name) {
+  currentChatCode = code;
+  currentChatName = name;
+  document.getElementById('chatStockName').textContent = `${name} - AI 新闻问答`;
+  document.getElementById('chatBox').innerHTML = '<div class="chat-msg ai">我是AI新闻助手，可以追问这只股票的具体风险或利好。例如："有什么利空？"</div>';
+  document.getElementById('chatModal').style.display = 'flex';
+  setTimeout(() => document.getElementById('chatInput').focus(), 100);
+}
+function closeChat() {
+  document.getElementById('chatModal').style.display = 'none';
+}
+async function sendChat() {
+  const input = document.getElementById('chatInput');
+  const q = input.value.trim();
+  if (!q) return;
+  const box = document.getElementById('chatBox');
+  box.innerHTML += `<div class="chat-msg user">${q}</div>`;
+  input.value = '';
+  box.innerHTML += `<div class="chat-msg ai" style="color:var(--text-dim)">思考中...</div>`;
+  box.scrollTop = box.scrollHeight;
+  try {
+    const res = await fetch(API.aiChat, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: currentChatCode, question: q })
+    });
+    const data = await res.json();
+    box.querySelector('.chat-msg:last-child').remove();
+    box.innerHTML += `<div class="chat-msg ai">${data.answer || data.error || '无响应'}</div>`;
+  } catch (e) {
+    box.querySelector('.chat-msg:last-child').remove();
+    box.innerHTML += '<div class="chat-msg ai" style="color:var(--danger)">请求失败</div>';
+  }
+  box.scrollTop = box.scrollHeight;
 }
 
 /* ===== 预测 ===== */
@@ -226,6 +300,12 @@ document.querySelectorAll('.nav-item').forEach(n => {
 });
 document.getElementById('searchInput').addEventListener('keydown', e => {
   if (e.key === 'Enter') loadPredict();
+});
+document.getElementById('chatInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') sendChat();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeChat();
 });
 
 // 行业下拉

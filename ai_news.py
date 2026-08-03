@@ -1,0 +1,205 @@
+# -*- coding: utf-8 -*-
+"""
+AI 新闻分析模块
+- 抓取个股新闻（akshare 东方财富）
+- 调 DeepSeek AI 分析新闻，生成风险标签 + 理由
+"""
+import os
+import json
+import sys
+import time
+import datetime
+import urllib.request
+import urllib.error
+
+import pandas as pd
+
+from ai_config import (AI_API_KEY, AI_BASE_URL, AI_MODEL,
+                       NEWS_PER_STOCK, NEWS_LOOKBACK_DAYS)
+
+
+def _flog(msg):
+    """带刷新的日志"""
+    print(msg)
+    sys.stdout.flush()
+
+
+# ================================================================
+# 新闻抓取
+# ================================================================
+def fetch_news(code, max_news=NEWS_PER_STOCK):
+    """
+    抓取个股新闻（东方财富）
+    code: 6位数字代码，如 '600588'
+    返回: [{'title','time','source','content'}, ...]
+    """
+    # 提取6位数字代码（去掉 sz/sh 前缀）
+    digits = ''.join(filter(str.isdigit, code))[:6]
+    if not digits:
+        return []
+    try:
+        import akshare as ak
+        df = ak.stock_news_em(symbol=digits)
+        if df is None or len(df) == 0:
+            return []
+
+        news = []
+        cutoff = datetime.datetime.now() - datetime.timedelta(days=NEWS_LOOKBACK_DAYS)
+        for _, row in df.head(max_news).iterrows():
+            item = {
+                'title': str(row.get('新闻标题', '')),
+                'time': str(row.get('发布时间', '')),
+                'source': str(row.get('文章来源', '')),
+                'content': str(row.get('新闻内容', ''))[:200],  # 截断，节省token
+            }
+            # 时间过滤
+            try:
+                t = pd.to_datetime(item['time'])
+                if t < cutoff:
+                    continue
+            except Exception:
+                pass
+            news.append(item)
+        return news
+    except Exception as e:
+        _flog(f"[新闻] {code} 抓取失败: {e}")
+        return []
+
+
+# ================================================================
+# DeepSeek AI 调用
+# ================================================================
+def call_deepseek(prompt, max_tokens=500):
+    """
+    调用 DeepSeek（Anthropic 兼容协议）
+    返回: AI 的文本回复
+    """
+    req = urllib.request.Request(
+        f"{AI_BASE_URL}/v1/messages",
+        data=json.dumps({
+            'model': AI_MODEL,
+            'max_tokens': max_tokens,
+            'messages': [{'role': 'user', 'content': prompt}]
+        }).encode(),
+        headers={
+            'x-api-key': AI_API_KEY,
+            'anthropic-version': '2023-06-01',
+            'content-type': 'application/json'
+        }
+    )
+    resp = urllib.request.urlopen(req, timeout=60)
+    data = json.loads(resp.read().decode())
+    texts = [c for c in data['content'] if c['type'] == 'text']
+    return texts[0]['text'] if texts else ''
+
+
+# ================================================================
+# AI 新闻分析
+# ================================================================
+def analyze_stock_news(code, name, news_list):
+    """
+    分析一只股票的新闻，返回风险判断
+    返回: {'verdict','confidence','reason','detail'}
+    """
+    if not news_list:
+        return {'verdict': '中性', 'confidence': 50,
+                'reason': '近7天无相关新闻，暂无风险信号',
+                'detail': '未抓到新闻'}
+
+    # 构造新闻文本
+    news_text = ''
+    for i, n in enumerate(news_list[:8], 1):
+        title = n.get('title', '')
+        content = n.get('content', '')
+        news_text += f"{i}. 【{title}】{content}\n"
+
+    prompt = f'''你是资深A股分析师，擅长识别上市公司风险。请分析以下新闻，判断该股票近期有无重大风险。
+
+股票：{name}（{code}）
+近期新闻：
+{news_text}
+
+请严格输出以下 JSON 格式（不要输出其他内容）：
+{{
+  "verdict": "回避" 或 "关注" 或 "中性",
+  "confidence": 0到100的整数,
+  "reason": "一句话核心判断",
+  "detail": "2-3句详细分析，指出具体风险点或利好点"
+}}
+
+判断规则：
+- 出现利空（立案调查、业绩暴雷、大股东减持、ST风险、违规等）→ 回避
+- 明显利好（业绩预增、大订单、回购、政策支持等）→ 关注
+- 无关紧要（常规新闻、市场数据）→ 中性
+- 如果利空和利好都有，按最严重的利空判断'''
+    try:
+        result = call_deepseek(prompt, max_tokens=400)
+        data = _parse_ai_json(result)
+        if data is None:
+            # 解析失败，重试一次（AI偶发返回非JSON）
+            result2 = call_deepseek(prompt, max_tokens=400)
+            data = _parse_ai_json(result2)
+        if data is None:
+            raise ValueError('AI返回无法解析')
+        # 规范 verdict
+        v = data.get('verdict', '中性')
+        if '回避' in v:
+            verdict = '回避'
+        elif '关注' in v:
+            verdict = '关注'
+        else:
+            verdict = '中性'
+        return {
+            'verdict': verdict,
+            'confidence': int(data.get('confidence', 50)),
+            'reason': data.get('reason', ''),
+            'detail': data.get('detail', ''),
+        }
+    except Exception as e:
+        _flog(f"[AI] {code} 分析失败: {e}")
+        return {'verdict': '中性', 'confidence': 50,
+                'reason': f'AI分析异常: {e}',
+                'detail': ''}
+
+
+def _parse_ai_json(text):
+    """
+    解析 AI 返回的 JSON。
+    DeepSeek 可能返回：纯JSON / 带```代码块 / 带前后说明文字。
+    """
+    if not text:
+        return None
+    text = text.strip()
+    # 去掉 markdown 代码块 ```json ... ```
+    if text.startswith('```'):
+        lines = text.split('\n')
+        lines = [l for l in lines if not l.strip().startswith('```')]
+        text = '\n'.join(lines).strip()
+    # 提取最外层大括号内容
+    start = text.find('{')
+    end = text.rfind('}') + 1
+    if start >= 0 and end > start:
+        text = text[start:end]
+    try:
+        return json.loads(text)
+    except Exception:
+        return None
+
+
+def analyze_top_stocks(stock_list):
+    """
+    分析一组股票的新闻
+    stock_list: [{'code','name'}, ...]
+    返回: {code: {'verdict','confidence','reason','detail','news_count'}}
+    """
+    results = {}
+    for item in stock_list:
+        code = item.get('code', '')
+        name = item.get('name', '')
+        _flog(f"[AI] 分析 {name}({code}) ...")
+        news = fetch_news(code)
+        analysis = analyze_stock_news(code, name, news)
+        analysis['news_count'] = len(news)
+        results[code] = analysis
+        time.sleep(0.5)  # 避免请求过快
+    return results

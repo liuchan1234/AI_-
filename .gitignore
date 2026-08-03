@@ -8,3 +8,6 @@ bootstrap/
 
 # 本地临时文件
 *.log
+
+# API key 配置文件（不推送到 git）
+ai_config.py
