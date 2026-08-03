@@ -350,12 +350,21 @@ def full_download():
     改进：流式保存 + 进度日志，避免看起来卡死
     """
     import baostock as bs
-    lg = bs.login()
-    if lg.error_code != '0':
-        _flog(f"[全量下载] baostock登录失败: {lg.error_msg}")
-        return False
+    # 设置全局 socket 超时（防止 baostock 请求挂死）
+    import socket
+    original_timeout = socket.getdefaulttimeout()
+    socket.setdefaulttimeout(20)  # 20秒超时
     try:
-        # 获取 HS300 成分股
+        lg = bs.login()
+        if lg.error_code != '0':
+            _flog(f"[全量下载] baostock登录失败: {lg.error_msg}")
+            return False
+    finally:
+        socket.setdefaulttimeout(original_timeout)
+
+    try:
+        # 获取 HS300 成分股（也加超时保护）
+        socket.setdefaulttimeout(30)
         rs = bs.query_hs300_stocks()
         stocks = []
         while (rs.error_code == '0') & rs.next():
@@ -363,6 +372,7 @@ def full_download():
         hs300 = pd.DataFrame(stocks, columns=rs.fields)
         n_stocks = len(hs300)
         _flog(f"[全量下载] 获取 {n_stocks} 只 HS300 成分股")
+        socket.setdefaulttimeout(20)  # 下载每只股票用20秒超时
 
         today_str = datetime.datetime.now().strftime('%Y-%m-%d')
         all_data = []

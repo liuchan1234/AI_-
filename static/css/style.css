@@ -199,6 +199,12 @@ body {
   background: rgba(41,98,255,0.15); color: var(--accent);
   border-radius: 20px; font-size: 12px;
 }
+.tag-warning {
+  display: inline-block; padding: 3px 10px;
+  background: rgba(255,179,0,0.15); color: var(--gold);
+  border-radius: 20px; font-size: 12px;
+  font-weight: 500;
+}
 .predict-price-block { text-align: right; }
 .predict-current { font-size: 30px; font-weight: 700; }
 .predict-pct { font-size: 15px; }
@@ -236,6 +242,15 @@ body {
 }
 .m-label { color: var(--text-dim); font-size: 12px; margin-bottom: 6px; }
 .m-value { font-size: 17px; font-weight: 700; }
+.predict-note {
+  margin-top: 16px; padding: 12px 14px;
+  background: rgba(255,179,0,0.08);
+  border: 1px solid rgba(255,179,0,0.3);
+  border-radius: 8px;
+  color: var(--text-dim); font-size: 13px;
+  line-height: 1.6;
+}
+.predict-note b { color: var(--gold); }
 
 /* ===== Toast ===== */
 .toast {
