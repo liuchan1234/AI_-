@@ -4,6 +4,7 @@ __pycache__/
 
 # 本地运行目录（部署到 Railway 后，数据存持久卷，不存git）
 data/
+bootstrap/
 
 # 本地临时文件
 *.log

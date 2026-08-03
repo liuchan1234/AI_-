@@ -411,25 +411,100 @@ def download_new_data(raw, index_df):
         return raw, index_df, False
 
 
+def full_download():
+    """
+    全量下载：从 baostock 拉取 HS300 全部数据（首次部署/无数据时用）
+    返回: True=成功, False=失败
+    """
+    import baostock as bs
+    lg = bs.login()
+    if lg.error_code != '0':
+        print(f"[全量下载] baostock登录失败: {lg.error_msg}")
+        return False
+    try:
+        # 获取 HS300 成分股
+        rs = bs.query_hs300_stocks()
+        stocks = []
+        while (rs.error_code == '0') & rs.next():
+            stocks.append(rs.get_row_data())
+        hs300 = pd.DataFrame(stocks, columns=rs.fields)
+        print(f"[全量下载] 获取 {len(hs300)} 只 HS300 成分股")
+
+        today_str = datetime.datetime.now().strftime('%Y-%m-%d')
+        all_data = []
+        for _, row in hs300.iterrows():
+            code = row['code']
+            name = row['code_name']
+            try:
+                rs = bs.query_history_k_data_plus(
+                    code,
+                    "date,code,open,high,low,close,volume,amount,adjustflag,turn,pctChg",
+                    start_date='2019-01-01', end_date=today_str,
+                    frequency="d", adjustflag="2"
+                )
+                data_list = []
+                while (rs.error_code == '0') & rs.next():
+                    data_list.append(rs.get_row_data())
+                if data_list:
+                    df = pd.DataFrame(data_list, columns=rs.fields)
+                    df['name'] = name
+                    all_data.append(df)
+            except Exception as e:
+                print(f"[全量下载] {code} 失败: {e}")
+
+        if not all_data:
+            print("[全量下载] 未获取到任何数据")
+            return False
+
+        raw = pd.concat(all_data, ignore_index=True)
+        for col in ['open', 'high', 'low', 'close', 'volume', 'amount', 'turn', 'pctChg']:
+            raw[col] = pd.to_numeric(raw[col], errors='coerce')
+        raw['date'] = pd.to_datetime(raw['date'])
+        raw = raw.dropna(subset=['close'])
+        raw = raw.sort_values(['code', 'date']).reset_index(drop=True)
+        raw.to_csv(RAW_DATA_FILE, index=False, encoding='utf-8-sig')
+        print(f"[全量下载] 个股数据: {len(raw)} 条, {raw['code'].nunique()} 只")
+
+        # 下载指数
+        rs = bs.query_history_k_data_plus(
+            "sh.000300",
+            "date,code,open,high,low,close,volume,amount,pctChg",
+            start_date='2019-01-01', end_date=today_str,
+            frequency="d", adjustflag="2"
+        )
+        idx_list = []
+        while (rs.error_code == '0') & rs.next():
+            idx_list.append(rs.get_row_data())
+        if idx_list:
+            idx = pd.DataFrame(idx_list, columns=rs.fields)
+            for col in ['open', 'high', 'low', 'close', 'volume', 'amount', 'pctChg']:
+                idx[col] = pd.to_numeric(idx[col], errors='coerce')
+            idx['date'] = pd.to_datetime(idx['date'])
+            idx = idx.dropna(subset=['close'])
+            idx.to_csv(INDEX_FILE, index=False, encoding='utf-8-sig')
+            print(f"[全量下载] 指数数据: {len(idx)} 条")
+        return True
+    except Exception as e:
+        print(f"[全量下载] 异常: {e}")
+        return False
+    finally:
+        bs.logout()
+
+
 def refresh_all():
     """核心：下载新数据→计算因子→训练模型→预测"""
     try:
         raw, index_df = load_data()
-        # 如果数据读取失败（卷数据损坏），从bootstrap恢复
-        if raw is None:
-            print(f"[修复] 原始数据读取失败，从bootstrap恢复")
-            boot_src = os.path.join(GIT_DATA_DIR, 'hs300_daily.csv.gz')
-            if os.path.exists(boot_src):
-                shutil.copy2(boot_src, RAW_DATA_FILE)
-            raw, index_df = load_data()
-        if index_df is None:
-            print(f"[修复] 指数数据读取失败，从bootstrap恢复")
-            boot_src = os.path.join(GIT_DATA_DIR, 'index_hs300.csv')
-            if os.path.exists(boot_src):
-                shutil.copy2(boot_src, INDEX_FILE)
-            raw, index_df = load_data()
+        # 无数据 → 全量下载（首次部署）
         if raw is None or index_df is None:
-            return False
+            print("[刷新] 无数据，尝试全量下载（首次部署）")
+            ok = full_download()
+            if not ok:
+                print("[刷新] 全量下载失败，无法继续")
+                return False
+            raw, index_df = load_data()
+            if raw is None or index_df is None:
+                return False
 
         # 第一步：增量下载最新行情（失败则回退旧数据，不影响预测）
         raw, index_df, downloaded = download_new_data(raw, index_df)
