@@ -11,6 +11,7 @@ import os
 import sys
 import json
 import pickle
+import shutil
 import datetime
 import threading
 
@@ -21,9 +22,11 @@ sys.stdout.reconfigure(line_buffering=True)
 
 # ============ 路径 ============
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(BASE_DIR, 'data')
-FEATURES_DIR = os.path.join(BASE_DIR, 'data', 'features')
-MODEL_DIR = os.path.join(BASE_DIR, 'data', 'models')
+# 支持 Railway Volume 挂载：设置 DATA_DIR 环境变量指向持久卷
+# 默认本地用 ./data
+DATA_DIR = os.environ.get('DATA_DIR', os.path.join(BASE_DIR, 'data'))
+FEATURES_DIR = os.path.join(DATA_DIR, 'features')
+MODEL_DIR = os.path.join(DATA_DIR, 'models')
 
 # 数据文件
 RAW_DATA_FILE = os.path.join(DATA_DIR, 'hs300_daily.csv.gz')
@@ -222,6 +225,45 @@ def load_data():
     return raw, index_df
 
 
+# ================================================================
+# 持久卷数据初始化
+# ================================================================
+# 默认数据位置（git 仓库内，只读备份）
+GIT_DATA_DIR = os.path.join(BASE_DIR, 'data')
+GIT_MODEL_FILE = os.path.join(GIT_DATA_DIR, 'models', 'lgbm_model_enhanced.pkl')
+
+
+def ensure_data_dir():
+    """
+    确保持久卷有数据。
+    场景：首次部署，DATA_DIR 指向空持久卷 → 从 git 自带数据复制过去。
+    之后每次运行，DATA_DIR 已有数据 → 直接使用。
+    """
+    os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(MODEL_DIR, exist_ok=True)
+    os.makedirs(FEATURES_DIR, exist_ok=True)
+
+    # 如果持久卷是空的（首次挂载），从 git 数据复制
+    if DATA_DIR != GIT_DATA_DIR:
+        print(f"[持久卷] DATA_DIR={DATA_DIR}")
+        if not os.path.exists(RAW_DATA_FILE):
+            # 复制原始数据文件
+            git_src = os.path.join(GIT_DATA_DIR, 'hs300_daily.csv.gz')
+            if os.path.exists(git_src):
+                shutil.copy2(git_src, RAW_DATA_FILE)
+                print(f"[持久卷] 已复制 hs300_daily.csv.gz")
+            for fname in ['index_hs300.csv', 'stock_industry.csv', 'latest_prediction.csv', 'rank_ic.txt', 'last_update.txt']:
+                src = os.path.join(GIT_DATA_DIR, fname)
+                dst = os.path.join(DATA_DIR, fname)
+                if os.path.exists(src) and not os.path.exists(dst):
+                    shutil.copy2(src, dst)
+                    print(f"[持久卷] 已复制 {fname}")
+        # 复制模型
+        if not os.path.exists(MODEL_FILE) and os.path.exists(GIT_MODEL_FILE):
+            shutil.copy2(GIT_MODEL_FILE, MODEL_FILE)
+            print(f"[持久卷] 已复制模型")
+
+
 def refresh_all():
     """核心：加载数据→计算因子→训练模型→预测"""
     try:
@@ -329,6 +371,7 @@ CORS(app)
 # 确保启动时数据就绪
 @app.before_request
 def before_request():
+    ensure_data_dir()  # 确保持久卷有数据
     ensure_ready()
 
 # 全局各页面共享的 data
@@ -545,7 +588,8 @@ def start_scheduler():
 
 
 if __name__ == '__main__':
-    make_data_ready()
+    # 确保持久卷有数据（Railway Volume 首次挂载为空时，从 git 数据复制）
+    ensure_data_dir()
     # 启动时先尝试准备数据（如果已有缓存就直接用）
     try:
         ensure_ready()
