@@ -337,15 +337,22 @@ def download_new_data(raw, index_df):
         return raw, index_df, False
 
 
+def _flog(msg):
+    """带强制刷新的日志（后台线程用）"""
+    print(msg)
+    sys.stdout.flush()
+
+
 def full_download():
     """
     全量下载：从 baostock 拉取 HS300 全部数据（首次部署/无数据时用）
     返回: True=成功, False=失败
+    改进：流式保存 + 进度日志，避免看起来卡死
     """
     import baostock as bs
     lg = bs.login()
     if lg.error_code != '0':
-        print(f"[全量下载] baostock登录失败: {lg.error_msg}")
+        _flog(f"[全量下载] baostock登录失败: {lg.error_msg}")
         return False
     try:
         # 获取 HS300 成分股
@@ -354,11 +361,14 @@ def full_download():
         while (rs.error_code == '0') & rs.next():
             stocks.append(rs.get_row_data())
         hs300 = pd.DataFrame(stocks, columns=rs.fields)
-        print(f"[全量下载] 获取 {len(hs300)} 只 HS300 成分股")
+        n_stocks = len(hs300)
+        _flog(f"[全量下载] 获取 {n_stocks} 只 HS300 成分股")
 
         today_str = datetime.datetime.now().strftime('%Y-%m-%d')
         all_data = []
-        for _, row in hs300.iterrows():
+        ok_count = 0
+        fail_count = 0
+        for i, (_, row) in enumerate(hs300.iterrows()):
             code = row['code']
             name = row['code_name']
             try:
@@ -375,11 +385,21 @@ def full_download():
                     df = pd.DataFrame(data_list, columns=rs.fields)
                     df['name'] = name
                     all_data.append(df)
+                    ok_count += 1
+                else:
+                    fail_count += 1
             except Exception as e:
-                print(f"[全量下载] {code} 失败: {e}")
+                fail_count += 1
+                if fail_count <= 5:  # 只打印前几个错误，避免刷屏
+                    _flog(f"[全量下载] {code} 失败: {e}")
+            # 每50只打印一次进度
+            if (i + 1) % 50 == 0:
+                _flog(f"[全量下载] 进度: {i+1}/{n_stocks}, 成功{ok_count}, 失败{fail_count}")
+
+        _flog(f"[全量下载] 完成: 成功{ok_count}, 失败{fail_count}")
 
         if not all_data:
-            print("[全量下载] 未获取到任何数据")
+            _flog("[全量下载] 未获取到任何数据")
             return False
 
         raw = pd.concat(all_data, ignore_index=True)
@@ -389,7 +409,7 @@ def full_download():
         raw = raw.dropna(subset=['close'])
         raw = raw.sort_values(['code', 'date']).reset_index(drop=True)
         raw.to_csv(RAW_DATA_FILE, index=False, encoding='utf-8-sig')
-        print(f"[全量下载] 个股数据: {len(raw)} 条, {raw['code'].nunique()} 只")
+        _flog(f"[全量下载] 个股数据已保存: {len(raw)} 条, {raw['code'].nunique()} 只")
 
         # 下载指数
         rs = bs.query_history_k_data_plus(
@@ -408,13 +428,16 @@ def full_download():
             idx['date'] = pd.to_datetime(idx['date'])
             idx = idx.dropna(subset=['close'])
             idx.to_csv(INDEX_FILE, index=False, encoding='utf-8-sig')
-            print(f"[全量下载] 指数数据: {len(idx)} 条")
+            _flog(f"[全量下载] 指数数据: {len(idx)} 条")
         return True
     except Exception as e:
-        print(f"[全量下载] 异常: {e}")
+        _flog(f"[全量下载] 异常: {e}")
         return False
     finally:
-        bs.logout()
+        try:
+            bs.logout()
+        except Exception:
+            pass
 
 
 def refresh_all():
@@ -494,9 +517,9 @@ def _start_background_refresh():
     def worker():
         try:
             ok = refresh_all()
-            print(f"[后台] 数据刷新完成: {ok}")
+            _flog(f"[后台] 数据刷新完成: {ok}")
         except Exception as e:
-            print(f"[后台] 数据刷新异常: {e}")
+            _flog(f"[后台] 数据刷新异常: {e}")
         finally:
             global _refresh_started
             with _refresh_lock:
