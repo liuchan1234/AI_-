@@ -85,28 +85,46 @@ def fetch_news(code, max_news=NEWS_PER_STOCK):
 # ================================================================
 # DeepSeek AI 调用
 # ================================================================
-def call_deepseek(prompt, max_tokens=500):
+def call_deepseek(prompt, max_tokens=500, retries=3):
     """
     调用 DeepSeek（Anthropic 兼容协议）
     返回: AI 的文本回复
+    加固：空响应/连接失败自动重试，超时保护
     """
-    req = urllib.request.Request(
-        f"{AI_BASE_URL}/v1/messages",
-        data=json.dumps({
-            'model': AI_MODEL,
-            'max_tokens': max_tokens,
-            'messages': [{'role': 'user', 'content': prompt}]
-        }).encode(),
-        headers={
-            'x-api-key': AI_API_KEY,
-            'anthropic-version': '2023-06-01',
-            'content-type': 'application/json'
-        }
-    )
-    resp = urllib.request.urlopen(req, timeout=60)
-    data = json.loads(resp.read().decode())
-    texts = [c for c in data['content'] if c['type'] == 'text']
-    return texts[0]['text'] if texts else ''
+    last_err = None
+    for attempt in range(retries):
+        try:
+            req = urllib.request.Request(
+                f"{AI_BASE_URL}/v1/messages",
+                data=json.dumps({
+                    'model': AI_MODEL,
+                    'max_tokens': max_tokens,
+                    'messages': [{'role': 'user', 'content': prompt}]
+                }).encode(),
+                headers={
+                    'x-api-key': AI_API_KEY,
+                    'anthropic-version': '2023-06-01',
+                    'content-type': 'application/json'
+                }
+            )
+            resp = urllib.request.urlopen(req, timeout=60)
+            data = json.loads(resp.read().decode())
+            texts = [c for c in data.get('content', []) if c.get('type') == 'text']
+            if texts and texts[0].get('text'):
+                return texts[0]['text']
+            # 空响应，重试
+            last_err = 'AI返回空内容'
+            _flog(f"[AI] 第{attempt+1}次调用返回空，重试...")
+            time.sleep(2)
+        except urllib.error.URLError as e:
+            last_err = str(e)
+            _flog(f"[AI] 第{attempt+1}次连接失败: {e}，重试...")
+            time.sleep(3)
+        except Exception as e:
+            last_err = str(e)
+            _flog(f"[AI] 第{attempt+1}次调用异常: {e}，重试...")
+            time.sleep(2)
+    raise RuntimeError(f"DeepSeek调用失败({retries}次): {last_err}")
 
 
 # ================================================================

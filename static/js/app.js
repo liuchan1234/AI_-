@@ -209,18 +209,26 @@ async function sendChat() {
   input.value = '';
   box.innerHTML += `<div class="chat-msg ai" style="color:var(--text-dim)">思考中...</div>`;
   box.scrollTop = box.scrollHeight;
+  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('请求超时')), 90000));
   try {
-    const res = await fetch(API.aiChat, {
+    const fetchPromise = fetch(API.aiChat, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code: currentChatCode, question: q })
     });
+    const res = await Promise.race([fetchPromise, timeout]);
     const data = await res.json();
     box.querySelector('.chat-msg:last-child').remove();
-    box.innerHTML += `<div class="chat-msg ai">${data.answer || data.error || '无响应'}</div>`;
+    if (data.answer) {
+      box.innerHTML += `<div class="chat-msg ai">${data.answer}</div>`;
+    } else if (data.error) {
+      box.innerHTML += `<div class="chat-msg ai" style="color:var(--danger)">⚠️ 回答失败：${data.error}</div>`;
+    } else {
+      box.innerHTML += '<div class="chat-msg ai" style="color:var(--danger)">⚠️ AI无响应，请重试</div>';
+    }
   } catch (e) {
     box.querySelector('.chat-msg:last-child').remove();
-    box.innerHTML += '<div class="chat-msg ai" style="color:var(--danger)">请求失败</div>';
+    box.innerHTML += `<div class="chat-msg ai" style="color:var(--danger)">⚠️ 请求失败：${e.message || '网络错误'}</div>`;
   }
   box.scrollTop = box.scrollHeight;
 }
