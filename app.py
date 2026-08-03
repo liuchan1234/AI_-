@@ -415,6 +415,19 @@ def refresh_all():
     """核心：下载新数据→计算因子→训练模型→预测"""
     try:
         raw, index_df = load_data()
+        # 如果数据读取失败（卷数据损坏），从bootstrap恢复
+        if raw is None:
+            print(f"[修复] 原始数据读取失败，从bootstrap恢复")
+            boot_src = os.path.join(GIT_DATA_DIR, 'hs300_daily.csv.gz')
+            if os.path.exists(boot_src):
+                shutil.copy2(boot_src, RAW_DATA_FILE)
+            raw, index_df = load_data()
+        if index_df is None:
+            print(f"[修复] 指数数据读取失败，从bootstrap恢复")
+            boot_src = os.path.join(GIT_DATA_DIR, 'index_hs300.csv')
+            if os.path.exists(boot_src):
+                shutil.copy2(boot_src, INDEX_FILE)
+            raw, index_df = load_data()
         if raw is None or index_df is None:
             return False
 
@@ -471,18 +484,52 @@ def ensure_ready():
         try:
             with open(MODEL_FILE, 'rb') as f:
                 _state['model'] = pickle.load(f)
-            if os.path.exists(os.path.join(DATA_DIR, 'latest_prediction.csv')):
-                _state['last_prediction'] = pd.read_csv(
-                    os.path.join(DATA_DIR, 'latest_prediction.csv'), encoding='utf-8-sig')
-            _state['raw_df'], _state['index_df'] = load_data()
-            # 从缓存恢复IC（若无缓存，用特征表重算）
-            _state['rank_ic'] = _load_cached_rank_ic()
-            _state['last_update'] = _load_last_update()
         except Exception as e:
-            print(f"[ERROR] ensure_ready load: {e}")
-    if _state['model'] is None:
+            print(f"[ERROR] 模型加载失败: {e}，尝试从bootstrap修复")
+            _state['model'] = None
+            try:
+                if os.path.exists(GIT_MODEL_FILE):
+                    shutil.copy2(GIT_MODEL_FILE, MODEL_FILE)
+                    with open(MODEL_FILE, 'rb') as f:
+                        _state['model'] = pickle.load(f)
+                    print(f"[修复] 模型已从bootstrap恢复")
+            except Exception as e2:
+                print(f"[ERROR] 模型修复也失败: {e2}")
+                _state['model'] = None
+
+    if _state['model'] is not None:
+        # 加载预测结果（失败则回退bootstrap）
+        pred_file = os.path.join(DATA_DIR, 'latest_prediction.csv')
+        if not os.path.exists(pred_file) or _file_encoding_bad(pred_file):
+            print(f"[修复] latest_prediction.csv 缺失或损坏，从bootstrap恢复")
+            boot_pred = os.path.join(GIT_DATA_DIR, 'latest_prediction.csv')
+            if os.path.exists(boot_pred):
+                shutil.copy2(boot_pred, pred_file)
+        try:
+            _state['last_prediction'] = pd.read_csv(
+                os.path.join(DATA_DIR, 'latest_prediction.csv'), encoding='utf-8-sig')
+        except Exception as e:
+            print(f"[ERROR] latest_prediction.csv 仍无法读取: {e}")
+            _state['last_prediction'] = None
+        # 加载原始数据
+        _state['raw_df'], _state['index_df'] = load_data()
+        # 从缓存恢复IC（若无缓存，用特征表重算）
+        _state['rank_ic'] = _load_cached_rank_ic()
+        _state['last_update'] = _load_last_update()
+    if _state['model'] is None or _state['last_prediction'] is None:
         return refresh_all()
     return True
+
+
+def _file_encoding_bad(path):
+    """检查CSV文件是否能正常UTF-8解码"""
+    if not os.path.exists(path):
+        return True
+    try:
+        pd.read_csv(path, encoding='utf-8-sig', nrows=3)
+        return False
+    except Exception:
+        return True
 
 
 def _load_cached_rank_ic():
