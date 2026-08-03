@@ -5,6 +5,7 @@ const API = {
   select: '/api/select_stock',
   predict: '/api/predict',
   refresh: '/api/refresh',
+  refreshAi: '/api/refresh_ai',
   report: '/api/report',
   aiAnalyze: '/api/ai/analyze',
   aiResults: '/api/ai/results',
@@ -128,6 +129,28 @@ async function runAiAnalyze() {
     setTimeout(loadSelect, 90000);
   } catch (e) {
     st.textContent = 'AI分析触发失败';
+  }
+  btn.disabled = false;
+}
+
+/* ===== 一键：更新数据 + 重新选股 + AI分析 ===== */
+async function runFullRefresh() {
+  const btn = document.getElementById('btnFullRefresh');
+  const st = document.getElementById('aiStatus');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  st.textContent = '🔄 正在更新数据 + 重新选股（约1-3分钟）...';
+  toast('正在更新数据并重新选股，请稍候...');
+  try {
+    await fetch(API.refreshAi, { method: 'POST' });
+    // 数据更新完 → 重新选股 → 触发AI分析（后端自动串联）
+    setTimeout(() => { loadSelect(); st.textContent = '🔄 数据更新中，正在重新选股...'; }, 5000);
+    setTimeout(() => { loadSelect(); st.textContent = '🤖 已更新，正在AI分析新闻...'; }, 60000);
+    setTimeout(() => { loadSelect(); st.textContent = '✅ 刷新完成'; }, 120000);
+    setTimeout(() => { loadSelect(); }, 200000);
+  } catch (e) {
+    st.textContent = '一键刷新触发失败';
+    toast('刷新失败');
   }
   btn.disabled = false;
 }

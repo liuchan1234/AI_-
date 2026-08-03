@@ -132,6 +132,7 @@ body {
   margin-bottom: 14px;
 }
 .panel-header h2 { font-size: 17px; font-weight: 600; }
+.header-actions { display: flex; gap: 8px; align-items: center; }
 .btn-link { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 13px; }
 
 /* ===== 表格 ===== */

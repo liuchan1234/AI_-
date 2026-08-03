@@ -118,7 +118,10 @@
       <div class="panel">
         <div class="panel-header"><h2>选股结果</h2>
           <span class="tag-warning">⚠️ 预测收益 = 未来10个交易日累计</span>
-          <button class="btn-ghost" onclick="runAiAnalyze()" id="btnAiAnalyze">🤖 AI新闻分析</button>
+          <div class="header-actions">
+            <button class="btn-ghost" onclick="runAiAnalyze()" id="btnAiAnalyze">🤖 AI新闻分析</button>
+            <button class="btn-primary" onclick="runFullRefresh()" id="btnFullRefresh">🔄 更新数据+重新选股</button>
+          </div>
         </div>
         <table class="data-table" id="selectTable">
           <thead>

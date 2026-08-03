@@ -865,6 +865,26 @@ def api_refresh():
     return jsonify({'status': 'error'}), 500
 
 
+@app.route('/api/refresh_ai', methods=['POST'])
+def api_refresh_ai():
+    """一键：更新数据 + 重新选股 + AI新闻分析（后台线程，不阻塞）"""
+    def worker():
+        try:
+            _flog("[一键刷新] 开始更新数据...")
+            ok = refresh_all()
+            _flog(f"[一键刷新] 数据更新完成: {ok}")
+            if ok and AI_ENABLED and _state['last_prediction'] is not None:
+                _flog("[一键刷新] 开始AI新闻分析...")
+                _ai_analyze_top(10)
+                _flog("[一键刷新] AI新闻分析已启动")
+        except Exception as e:
+            _flog(f"[一键刷新] 异常: {e}")
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    return jsonify({'status': 'started'})
+
+
 # ================================================================
 # AI 新闻分析接口
 # ================================================================
