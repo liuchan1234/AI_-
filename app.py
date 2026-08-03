@@ -698,6 +698,8 @@ if __name__ == '__main__':
 
     print("\n" + "="*50)
     print("量化选股助手已启动")
-    print("访问: http://localhost:5000")
+    port = int(os.environ.get('PORT', 5000))
+    print(f"访问端口: {port}")
     print("="*50)
-    app.run(host='0.0.0.0', port=5000, debug=False)
+    # Railway 用 $PORT 环境变量，本地默认 5000
+    app.run(host='0.0.0.0', port=port, debug=False)

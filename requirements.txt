@@ -6,4 +6,3 @@ numpy>=1.23.0
 lightgbm>=3.3.0
 baostock>=0.8.0
 scikit-learn>=1.1.0
-gunicorn>=21.2.0
