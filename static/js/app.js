@@ -94,6 +94,12 @@ async function loadSelect() {
       const aiTag = ai.verdict
         ? `<span class="ai-tag ai-${ai.verdict}">${ai.verdict}</span>`
         : '<span style="color:var(--text-dim)">--</span>';
+      const aiReason = ai.reason
+        ? `<div style="color:var(--text-dim);font-size:11px;max-width:180px;line-height:1.4">${ai.reason}</div>`
+        : '';
+      const newsBtn = (ai.news_summary && ai.news_summary.length > 0)
+        ? `<button class="ai-btn-detail" onclick="event.stopPropagation();openNews('${r.code}','${r.name}')">📰 新闻</button>`
+        : '';
       return `
       <tr onclick="searchCode('${r.code}')">
         <td><span class="rank-badge ${i === 0 ? 'top' : ''}">${r.rank}</span></td>
@@ -103,8 +109,8 @@ async function loadSelect() {
         <td>${r.close}</td>
         <td class="${pctClass(r.predicted_return)}">${fmtPct(r.predicted_return)}</td>
         <td style="color:${r.confidence >= 80 ? 'var(--success)' : r.confidence >= 60 ? 'var(--gold)' : 'var(--down)'}">${r.confidence}</td>
-        <td>${aiTag}</td>
-        <td><button class="ai-btn-detail" onclick="event.stopPropagation();openChat('${r.code}','${r.name}')">💬 追问</button></td>
+        <td>${aiTag}${aiReason}</td>
+        <td><div style="display:flex;gap:4px">${newsBtn}<button class="ai-btn-detail" onclick="event.stopPropagation();openChat('${r.code}','${r.name}')">💬 追问</button></div></td>
       </tr>`;
     }).join('');
     ALL_CODES = data.map(r => ({ code: r.code, name: r.name }));
@@ -153,6 +159,32 @@ async function runFullRefresh() {
     toast('刷新失败');
   }
   btn.disabled = false;
+}
+
+async function openNews(code, name) {
+  // 展示已保存的新闻概述
+  try {
+    const aiRes = await fetchJson(API.aiResults);
+    const ai = (aiRes.results || {})[code] || {};
+    const news = ai.news_summary || [];
+    currentChatCode = code;
+    currentChatName = name;
+    document.getElementById('chatStockName').textContent = `${name} - 新闻记录`;
+    const box = document.getElementById('chatBox');
+    if (news.length === 0) {
+      box.innerHTML = '<div class="chat-msg ai">暂无已保存的新闻记录。可点击"🤖 AI新闻分析"抓取。</div>';
+    } else {
+      box.innerHTML = news.map((n, i) => `
+        <div class="chat-msg ai">
+          <b>${n.title}</b><br>
+          <span style="color:var(--text-dim);font-size:11px">${n.time} | ${n.source}</span><br>
+          ${n.content || ''}
+        </div>`).join('');
+    }
+    document.getElementById('chatModal').style.display = 'flex';
+  } catch (e) {
+    toast('加载新闻失败');
+  }
 }
 
 let currentChatCode = '';

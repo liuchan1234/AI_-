@@ -206,7 +206,8 @@ def analyze_top_stocks(stock_list):
     """
     分析一组股票的新闻
     stock_list: [{'code','name'}, ...]
-    返回: {code: {'verdict','confidence','reason','detail','news_count'}}
+    返回: {code: {'verdict','confidence','reason','detail','news_count','news_summary'}}
+    news_summary: 新闻概述（标题+摘要，保存供追溯/对话）
     """
     results = {}
     for item in stock_list:
@@ -216,6 +217,26 @@ def analyze_top_stocks(stock_list):
         news = fetch_news(code)
         analysis = analyze_stock_news(code, name, news)
         analysis['news_count'] = len(news)
+        # 保存新闻概述（标题 + 简要摘要，供对话追溯）
+        analysis['news_summary'] = _build_news_summary(news)
         results[code] = analysis
         time.sleep(0.5)  # 避免请求过快
     return results
+
+
+def _build_news_summary(news):
+    """
+    从新闻列表生成概述（标题 + 摘要）
+    用于保存到 ai_results.json，供追溯和AI对话引用
+    """
+    if not news:
+        return []
+    summary = []
+    for n in news[:8]:
+        summary.append({
+            'title': n.get('title', ''),
+            'time': n.get('time', ''),
+            'source': n.get('source', ''),
+            'content': n.get('content', '')[:150],  # 摘要
+        })
+    return summary

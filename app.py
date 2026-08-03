@@ -956,23 +956,33 @@ def api_ai_chat():
         if len(match) > 0:
             name = match.iloc[0]['name']
 
-    news = ai_news.fetch_news(code)
     prev = (_state.get('ai_results') or {}).get(code, {})
 
-    news_text = ''
-    for i, n in enumerate(news[:8], 1):
-        news_text += f"{i}. 【{n.get('title','')}】{n.get('content','')}\n"
+    # 优先用已保存的新闻概述（追溯用），否则实时抓取
+    saved_summary = prev.get('news_summary', [])
+    if saved_summary:
+        news_text = ''
+        for i, n in enumerate(saved_summary[:8], 1):
+            news_text += f"{i}. 【{n.get('title','')}】{n.get('content','')}\n"
+        news_source = '已保存的新闻记录'
+    else:
+        news = ai_news.fetch_news(code)
+        news_text = ''
+        for i, n in enumerate(news[:8], 1):
+            news_text += f"{i}. 【{n.get('title','')}】{n.get('content','')}\n"
+        news_source = '实时抓取的新闻'
 
-    prompt = f'''你是资深A股分析师。以下是一只股票的新闻，用户会追问问题，请基于新闻回答。
+    prompt = f'''你是资深A股分析师。以下是一只股票的新闻记录，用户会追问问题，请基于这些新闻回答。
 
 股票：{name}（{code}）
-近期新闻：
+新闻来源：{news_source}
+新闻记录：
 {news_text}
-先前分析：{prev.get('reason','')} ({prev.get('verdict','中性')})
+先前AI分析：{prev.get('verdict','中性')} - {prev.get('reason','')}
 
 用户问题：{question}
 
-请用中文简洁回答（100字以内），基于新闻事实，不要臆测。'''
+请用中文简洁回答（150字以内），基于新闻事实，不要臆测。'''
 
     try:
         answer = ai_news.call_deepseek(prompt, max_tokens=300)
