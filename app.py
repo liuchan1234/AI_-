@@ -26,7 +26,7 @@ FEATURES_DIR = os.path.join(BASE_DIR, 'data', 'features')
 MODEL_DIR = os.path.join(BASE_DIR, 'data', 'models')
 
 # 数据文件
-RAW_DATA_FILE = os.path.join(DATA_DIR, 'hs300_daily.csv')
+RAW_DATA_FILE = os.path.join(DATA_DIR, 'hs300_daily.csv.gz')
 INDEX_FILE = os.path.join(DATA_DIR, 'index_hs300.csv')
 INDUSTRY_FILE = os.path.join(DATA_DIR, 'stock_industry.csv')
 FEATURES_FILE = os.path.join(FEATURES_DIR, 'features_enhanced.csv')
