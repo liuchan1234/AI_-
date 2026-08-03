@@ -21,7 +21,9 @@ import numpy as np
 # AI 新闻分析（模块在 ai_news.py）
 try:
     import ai_news
-    AI_ENABLED = True
+    AI_ENABLED = bool(ai_news.AI_API_KEY)  # 无API key则禁用
+    if not AI_ENABLED:
+        print("[AI] 未配置 DEEPSEEK_API_KEY，AI新闻分析已禁用")
 except Exception as e:
     print(f"[AI] 新闻分析模块导入失败: {e}")
     AI_ENABLED = False

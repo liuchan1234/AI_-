@@ -14,8 +14,24 @@ import urllib.error
 
 import pandas as pd
 
-from ai_config import (AI_API_KEY, AI_BASE_URL, AI_MODEL,
-                       NEWS_PER_STOCK, NEWS_LOOKBACK_DAYS)
+# 配置：优先用环境变量（Railway），回退到 ai_config.py（本地，含key）
+def _env(key, default):
+    val = os.environ.get(key)
+    if val:
+        return val
+    try:
+        from ai_config import (AI_API_KEY as K, AI_BASE_URL as B, AI_MODEL as M,
+                               NEWS_PER_STOCK as N, NEWS_LOOKBACK_DAYS as L)
+        return {'DEEPSEEK_API_KEY': K, 'DEEPSEEK_BASE_URL': B, 'DEEPSEEK_MODEL': M,
+                'NEWS_PER_STOCK': N, 'NEWS_LOOKBACK_DAYS': L}[key]
+    except Exception:
+        return default
+
+AI_API_KEY = _env('DEEPSEEK_API_KEY', '')
+AI_BASE_URL = _env('DEEPSEEK_BASE_URL', 'https://api.deepseek.com/anthropic')
+AI_MODEL = _env('DEEPSEEK_MODEL', 'deepseek-v4-flash')
+NEWS_PER_STOCK = int(_env('NEWS_PER_STOCK', 10))
+NEWS_LOOKBACK_DAYS = int(_env('NEWS_LOOKBACK_DAYS', 7))
 
 
 def _flog(msg):
