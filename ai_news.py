@@ -83,6 +83,52 @@ def fetch_news(code, max_news=NEWS_PER_STOCK):
         return []
 
 
+def fetch_article_full(url, fallback_text='', timeout=15):
+    """
+    抓取新闻页面全文（东方财富）
+    成功返回: 完整正文文本
+    失败返回: fallback_text（摘要兜底，不中断分析）
+    """
+    if not url:
+        return fallback_text
+    try:
+        import requests
+        from bs4 import BeautifulSoup
+        headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
+        r = requests.get(url, headers=headers, timeout=timeout)
+        if r.status_code != 200:
+            return fallback_text
+        soup = BeautifulSoup(r.text, 'html.parser')
+        # 东方财富正文通常在 .txtinfos 或 .article-content
+        content = (soup.select_one('.txtinfos')
+                   or soup.select_one('.article-content')
+                   or soup.select_one('#ContentBody'))
+        if content:
+            text = content.get_text(strip=True)
+            # 过滤广告/免责声明等
+            text = text.replace('免责声明：本文基于公开信息', '')
+            text = text.replace('以上内容与数据仅供参考，不构成投资建议', '')
+            text = text.strip()
+            if len(text) > 50:  # 有实际内容才算成功
+                return text[:800]  # 限制长度，控制token
+        return fallback_text
+    except Exception:
+        return fallback_text
+
+
+def fetch_news_with_full(code, max_news=NEWS_PER_STOCK):
+    """
+    抓取个股新闻 + 尝试抓取全文
+    返回: [{'title','time','source','content','url','full_text'}, ...]
+    full_text: 全文（失败则与content相同）
+    """
+    news = fetch_news(code, max_news)
+    for n in news:
+        n['full_text'] = fetch_article_full(n.get('url', ''), n.get('content', ''))
+        time.sleep(0.3)  # 控制频率，避免反爬
+    return news
+
+
 # ================================================================
 # DeepSeek AI 调用
 # ================================================================
@@ -141,11 +187,11 @@ def analyze_stock_news(code, name, news_list):
                 'reason': '近7天无相关新闻，暂无风险信号',
                 'detail': '未抓到新闻'}
 
-    # 构造新闻文本
+    # 构造新闻文本（优先用全文，失败用摘要）
     news_text = ''
     for i, n in enumerate(news_list[:8], 1):
         title = n.get('title', '')
-        content = n.get('content', '')
+        content = n.get('full_text') or n.get('content', '')
         news_text += f"{i}. 【{title}】{content}\n"
 
     prompt = f'''你是资深A股分析师，擅长识别上市公司风险。请分析以下新闻，判断该股票近期有无重大风险。
@@ -233,10 +279,11 @@ def analyze_top_stocks(stock_list):
         code = item.get('code', '')
         name = item.get('name', '')
         _flog(f"[AI] 分析 {name}({code}) ...")
-        news = fetch_news(code)
+        # 抓取新闻 + 全文（失败回退摘要）
+        news = fetch_news_with_full(code)
         analysis = analyze_stock_news(code, name, news)
         analysis['news_count'] = len(news)
-        # 保存新闻概述（标题 + 简要摘要，供对话追溯）
+        # 保存新闻概述（标题 + 全文/摘要，供对话追溯）
         analysis['news_summary'] = _build_news_summary(news)
         results[code] = analysis
         time.sleep(0.5)  # 避免请求过快
@@ -252,11 +299,13 @@ def _build_news_summary(news):
         return []
     summary = []
     for n in news[:8]:
+        # 优先保存全文（抓取成功时），否则用摘要
+        content = n.get('full_text') or n.get('content', '')
         summary.append({
             'title': n.get('title', ''),
             'time': n.get('time', ''),
             'source': n.get('source', ''),
-            'content': n.get('content', '')[:600],  # 保存更完整的新闻内容
+            'content': content[:800],  # 保存全文/摘要，供追溯
             'url': n.get('url', ''),
         })
     return summary
