@@ -75,6 +75,8 @@ def compute_factors(df, index_df):
     for col in ['open', 'high', 'low', 'close', 'volume', 'amount', 'turn', 'pctChg']:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors='coerce')
+    # 防御：去重 (code, date)，防止重复行导致因子错乱
+    df = df.drop_duplicates(subset=['code', 'date'], keep='last')
     df = df.sort_values(['code', 'date'])
 
     # --- 指数因子 ---
@@ -82,6 +84,8 @@ def compute_factors(df, index_df):
     idx['date'] = pd.to_datetime(idx['date'])
     for col in ['close', 'pctChg']:
         idx[col] = pd.to_numeric(idx[col], errors='coerce')
+    # 防御：去重指数日期（防止merge爆行）
+    idx = idx.drop_duplicates(subset='date', keep='last')
     idx = idx.set_index('date')[['close', 'pctChg']].copy()
     idx = idx.sort_index()
     idx['idx_mom_5'] = idx['close'].pct_change(5)
@@ -101,8 +105,15 @@ def compute_factors(df, index_df):
     idx_factors = ['idx_mom_5', 'idx_mom_20', 'idx_mom_60', 'idx_above_ma20',
                    'idx_above_ma60', 'idx_market_state', 'idx_vol_20']
 
-    df = df.merge(idx[idx_factors], left_on='date', right_index=True, how='left')
-    df = df.merge(idx_daily, left_on='date', right_index=True, how='left')
+    # 关键：按股票日期索引对齐指数因子，缺失的用前值填充（保证日期连续）
+    idx_aligned = idx[idx_factors + ['pctChg']].reindex(df['date'].unique()).ffill()
+    idx_aligned = idx_aligned.rename(columns={'pctChg': 'idx_daily_ret'})
+    df = df.set_index('date').join(idx_aligned).reset_index()
+
+    # 若指数仍缺失（最早日期），用0填充避免全NaN
+    for col in idx_factors + ['idx_daily_ret']:
+        if col in df.columns:
+            df[col] = df[col].fillna(0)
 
     # 超额收益
     df['excess_ret_1'] = df['pctChg'] - df['idx_daily_ret']
