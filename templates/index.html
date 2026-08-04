@@ -249,6 +249,19 @@
         </table>
       </div>
 
+      <!-- 个股回测 -->
+      <div class="panel">
+        <div class="panel-header">
+          <h2>个股回测</h2>
+          <div class="header-actions">
+            <input type="text" id="stockCode" placeholder="输入股票代码，如 600588 或 300476" class="filter-select" style="width:220px">
+            <input type="date" id="stockDate" class="filter-select">
+            <button class="btn-primary" onclick="loadStockVerify()">回测</button>
+          </div>
+        </div>
+        <div id="stockResult"></div>
+      </div>
+
       <div class="panel">
         <div class="panel-header">
           <h2>预测追踪（每天预测，10天后自动验证）</h2>

@@ -16,7 +16,8 @@ const API = {
   sparkline: '/api/charts/sparkline',
   verifyBacktest: '/api/verify/backtest',
   verifyDates: '/api/verify/available_dates',
-  verifyTracking: '/api/verify/tracking'
+  verifyTracking: '/api/verify/tracking',
+  verifyStock: '/api/verify/stock'
 };
 let ALL_CODES = []; // 供预测搜索提示
 
@@ -451,10 +452,11 @@ async function initVerify() {
       if (data.dates && data.dates.length) {
         picker.min = data.dates[0];
         picker.max = data.latest_data;
-        // 默认选最新有完整10天数据的日期（若存在），否则选最新
-        const fullyVerified = [...data.dates].reverse().find(d => d <= data.latest_data);
         picker.value = data.latest_data;
       }
+      // 个股回测的日期默认值
+      const stockDate = document.getElementById('stockDate');
+      if (stockDate && data.latest_data) stockDate.max = data.latest_data;
       // 显示数据状态
       const info = document.getElementById('verifyInfo');
       const hint = document.getElementById('vDateHint');
@@ -558,6 +560,52 @@ async function loadVerify() {
     }).join('');
   } catch (e) {
     tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--critical)">验证失败</td></tr>';
+  }
+}
+
+/* ===== 个股回测 ===== */
+async function loadStockVerify() {
+  const code = document.getElementById('stockCode').value.trim();
+  const date = document.getElementById('stockDate').value;
+  if (!code || !date) { toast('请输入股票代码和日期'); return; }
+  const el = document.getElementById('stockResult');
+  el.innerHTML = '<div class="predict-note">回测中（需要计算因子，请稍候）...</div>';
+  try {
+    const data = await fetchJson(`${API.verifyStock}?code=${encodeURIComponent(code)}&date=${date}`);
+    if (data.error) { el.innerHTML = `<div class="predict-note" style="color:var(--critical)">${data.error}</div>`; return; }
+    // 命中状态
+    let hitHtml = '';
+    if (data.pending) {
+      hitHtml = '<span class="ai-tag ai-中性">待验证</span>';
+    } else if (data.hit) {
+      hitHtml = '<span class="ai-tag ai-关注">命中 ✓</span>';
+    } else {
+      hitHtml = '<span class="ai-tag ai-回避">未中 ✗</span>';
+    }
+    const f = data.factors || {};
+    el.innerHTML = `
+      <div class="predict-head" style="margin-bottom:16px">
+        <div>
+          <h2 style="font-size:18px">${data.name}</h2>
+          <span class="predict-code">${data.code}</span>
+          <span style="color:var(--text-muted);font-size:12px"> 回测日 ${data.date}，收盘 ${data.close}</span>
+        </div>
+        <div style="text-align:right">
+          <div>模型预测 <b style="color:${pctClass(data.predicted)}">${fmtPct(data.predicted)}</b></div>
+          <div style="margin-top:4px">实际收益 <b style="color:${pctClass(data.actual)}">${data.actual !== null ? fmtPct(data.actual) : '待到期'}</b></div>
+          <div style="margin-top:8px">${hitHtml}</div>
+        </div>
+      </div>
+      <div class="predict-metrics">
+        <div class="metric"><div class="m-label">近20日涨跌</div><div class="m-value">${f.momentum_20 !== undefined && f.momentum_20 !== null ? (f.momentum_20*100).toFixed(1) + '%' : '--'}</div></div>
+        <div class="metric"><div class="m-label">近60日涨跌</div><div class="m-value">${f.momentum_60 !== undefined && f.momentum_60 !== null ? (f.momentum_60*100).toFixed(1) + '%' : '--'}</div></div>
+        <div class="metric"><div class="m-label">20日价格位置</div><div class="m-value">${f.price_position_20 !== undefined && f.price_position_20 !== null ? f.price_position_20.toFixed(2) : '--'}</div></div>
+        <div class="metric"><div class="m-label">量比</div><div class="m-value">${f.volume_ratio_20 !== undefined && f.volume_ratio_20 !== null ? f.volume_ratio_20.toFixed(2) : '--'}</div></div>
+      </div>
+      <div class="predict-note" style="margin-top:12px">📌 预测的是该日期起未来<b>10个交易日</b>的累计收益。${data.pending ? '该日期距今不足10个交易日，暂无法验证实际收益，10天后自动补上。' : ''}</div>
+    `;
+  } catch (e) {
+    el.innerHTML = '<div class="predict-note" style="color:var(--critical)">回测失败</div>';
   }
 }
 

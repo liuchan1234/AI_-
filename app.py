@@ -1122,6 +1122,96 @@ def api_verify_backtest():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/verify/stock')
+def api_verify_stock():
+    """
+    个股回测验证：指定股票+日期，看模型预测 vs 实际收益
+    参数: code=股票代码, date=YYYY-MM-DD
+    """
+    if _state['model'] is None or _state['raw_df'] is None:
+        return jsonify({'error': 'no data'}), 500
+
+    code = request.args.get('code', '')
+    date_str = request.args.get('date', '')
+    if not code or not date_str:
+        return jsonify({'error': '需要code和date参数'}), 400
+
+    # 规范化股票代码（兼容 600588 / sh.600588 / 300476 / sz.300476）
+    code_clean = code.strip()
+    if '.' not in code_clean:
+        if code_clean.startswith(('6', '5', '9')):
+            code_clean = 'sh.' + code_clean
+        else:
+            code_clean = 'sz.' + code_clean
+    raw = _state['raw_df']
+    if code_clean not in raw['code'].astype(str).values:
+        return jsonify({'error': f'未找到股票 {code}'}), 404
+
+    try:
+        target = pd.Timestamp(date_str)
+    except Exception:
+        return jsonify({'error': '日期格式错误'}), 400
+
+    try:
+        # 用截止到目标日期的数据计算因子（避免未来函数）
+        raw_df = raw.copy()
+        raw_df['date'] = pd.to_datetime(raw_df['date'])
+        idx = _state['index_df'].copy()
+        idx['date'] = pd.to_datetime(idx['date'])
+
+        raw_cut = raw_df[raw_df['date'] <= target]
+        idx_cut = idx[idx['date'] <= target]
+
+        # 找到该股在目标日期及之前的数据
+        stock_raw = raw_cut[raw_cut['code'] == code_clean]
+        if len(stock_raw) == 0:
+            return jsonify({'error': '该日期无此股票数据'}), 404
+
+        # 计算该股在目标日期的因子
+        features = compute_factors(raw_cut, idx_cut)
+        day = features[features['code'] == code_clean].copy()
+        # 取目标日期或之前的最近一天
+        day = day[day['date'] <= target].sort_values('date')
+        if len(day) == 0:
+            return jsonify({'error': '该日期无因子数据'}), 404
+        latest_row = day.iloc[-1]
+        actual_target = latest_row['date']
+
+        # 检查因子是否完整
+        missing = [f for f in ALL_FACTORS if pd.isna(latest_row[f])]
+        if len(missing) > 5:
+            return jsonify({'error': f'该日期因子不完整，缺失{len(missing)}个'}), 404
+
+        # 模型预测
+        X = latest_row[ALL_FACTORS].values.reshape(1, -1)
+        pred = float(_state['model'].predict(X)[0])
+
+        # 实际收益（10天后）
+        actual = _future_return(code_clean, actual_target)
+
+        # 因子快照（供展示）
+        factor_snapshot = {}
+        for f in ['momentum_20', 'momentum_60', 'price_position_20', 'volume_ratio_20']:
+            if f in latest_row.index:
+                v = latest_row[f]
+                factor_snapshot[f] = round(float(v), 4) if pd.notna(v) else None
+
+        return jsonify({
+            'code': code_clean,
+            'name': str(latest_row.get('name', code_clean)),
+            'date': str(pd.Timestamp(actual_target).date()),
+            'close': round(float(latest_row['close']), 2),
+            'predicted': round(pred * 100, 2),
+            'actual': round(actual * 100, 2) if actual is not None else None,
+            'hit': bool((pred > 0) == (actual > 0)) if actual is not None else None,
+            'pending': actual is None,
+            'factors': factor_snapshot,
+        })
+    except Exception as e:
+        print(f"[ERROR] 个股回测失败: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/verify/available_dates')
 def api_verify_available_dates():
     """返回可用于回测的历史日期（最近100个交易日）"""
