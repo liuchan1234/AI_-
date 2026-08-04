@@ -347,41 +347,19 @@
 
 <div class="toast" id="toast"></div>
 
-<!-- Live2D看板娘 - 手动加载方式（更稳定） -->
-<link rel="stylesheet" href="https://fastly.jsdelivr.net/npm/live2d-widget@3.1.4/lib/waifu.min.css">
-<script src="https://fastly.jsdelivr.net/npm/live2d-widget@3.1.4/lib/L2Dwidget.min.js"></script>
+<!-- Live2D看板娘 - 使用原版autoload（有切换功能） -->
+<script src="https://fastly.jsdelivr.net/gh/stevenjoezhang/live2d-widget@latest/autoload.js"></script>
 
 <!-- 看板娘智能对话系统（必须在app.js之前加载） -->
-<script src="/static/js/kanban-intelligence.js?v=2.2"></script>
+<script src="/static/js/kanban-intelligence.js?v=2.3"></script>
 
 <!-- 主应用脚本 -->
-<script src="/static/js/app.js?v=2.2"></script>
+<script src="/static/js/app.js?v=2.3"></script>
 
-<!-- 初始化看板娘 -->
+<!-- 自定义showMessage函数（覆盖autoload的版本） -->
 <script>
-  // 手动初始化Live2D
-  L2Dwidget.init({
-    model: {
-      jsonPath: 'https://unpkg.com/live2d-widget-model-hijiki@1.0.5/assets/hijiki.model.json',
-      scale: 1
-    },
-    display: {
-      position: 'right',
-      width: 150,
-      height: 300,
-      hOffset: 80,
-      vOffset: 0
-    },
-    mobile: {
-      show: false
-    },
-    react: {
-      opacity: 0.9
-    }
-  });
-
-  // 定义showMessage函数（因为这个版本没有）
-  window.showMessage = function(text, duration) {
+  // 立即定义showMessage（不等待autoload加载）
+  window.showMessage = function(text, duration, priority) {
     console.log('🎀 看板娘说:', text);
 
     // 创建对话框
@@ -403,25 +381,26 @@
         line-height: 1.6;
         box-shadow: var(--shadow);
         z-index: 998;
-        animation: fadeIn 0.3s;
+        opacity: 0;
+        transition: opacity 0.3s;
       `;
       document.body.appendChild(tip);
     }
 
     tip.textContent = text;
-    tip.style.display = 'block';
+    tip.style.opacity = '1';
 
     // 自动隐藏
-    setTimeout(() => {
-      tip.style.display = 'none';
+    clearTimeout(window.messageFadeTimer);
+    window.messageFadeTimer = setTimeout(() => {
+      tip.style.opacity = '0';
     }, duration || 4000);
   };
 
-  // 等待一切加载完成后触发欢迎
+  // 页面加载完成后触发欢迎
   window.addEventListener('load', function() {
     setTimeout(function() {
       console.log('=== 看板娘智能系统调试 ===');
-      console.log('L2Dwidget类型:', typeof L2Dwidget);
       console.log('showMessage类型:', typeof showMessage);
       console.log('IntelligentKanban类型:', typeof IntelligentKanban);
 
