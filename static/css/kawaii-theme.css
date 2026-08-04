@@ -408,3 +408,26 @@ select.filter-select:focus {
     --radius-sm: 10px;
   }
 }
+
+/* ============================================================
+   Live2D看板娘位置调整
+   ============================================================ */
+#waifu {
+  position: fixed !important;
+  bottom: 0 !important;
+  right: 0 !important;
+  left: auto !important;
+  z-index: 999 !important;
+  transform: translateY(0) !important;
+}
+
+#waifu-tips {
+  opacity: 0.9 !important;
+}
+
+/* 响应式：移动端隐藏看板娘 */
+@media (max-width: 768px) {
+  #waifu {
+    display: none !important;
+  }
+}
