@@ -160,31 +160,18 @@ const Preloader = {
 
 /* ===== 页面切换 ===== */
 function switchPage(name) {
+  // 更新导航状态
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.page === name));
 
-  // 添加淡出淡入效果
-  const pages = document.querySelectorAll('.page');
-  pages.forEach(p => {
-    if (p.classList.contains('active')) {
-      p.style.opacity = '0';
-      setTimeout(() => {
-        p.classList.remove('active');
-        p.style.opacity = '1';
-      }, 150);
-    }
-  });
+  // 切换页面（CSS transition会自动处理淡入淡出）
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  const targetPage = document.getElementById('page-' + name);
+  targetPage.classList.add('active');
 
-  setTimeout(() => {
-    const targetPage = document.getElementById('page-' + name);
-    targetPage.style.opacity = '0';
-    targetPage.classList.add('active');
-    setTimeout(() => targetPage.style.opacity = '1', 50);
-
-    // 懒加载：只在第一次进入或数据过期时加载
-    if (name === 'select') loadSelectCached();
-    if (name === 'report') loadReportCached();
-    if (name === 'verify') initVerifyCached();
-  }, 150);
+  // 懒加载：只在第一次进入或数据过期时加载
+  if (name === 'select') loadSelectCached();
+  if (name === 'report') loadReportCached();
+  if (name === 'verify') initVerifyCached();
 }
 
 /* ===== 首页看板 ===== */
@@ -799,26 +786,6 @@ async function initVerifyCached() {
     return;
   }
   await initVerify();
-}
-  const tbody = document.querySelector('#reportTable tbody');
-  tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--text-dim)">加载中...</td></tr>';
-  try {
-    const data = await fetchJson(API.report);
-    tbody.innerHTML = data.map((r, i) => `
-      <tr onclick="searchCode('${r.code}')">
-        <td><span class="rank-badge ${i === 0 ? 'top' : ''}">${r.rank}</span></td>
-        <td>${r.code}</td>
-        <td class="up">${r.name}</td>
-        <td>${r.industry || '--'}</td>
-        <td>${r.close}</td>
-        <td style="color:var(--up)">${r.target}</td>
-        <td class="${pctClass(r.predicted_return)}">${fmtPct(r.predicted_return)}</td>
-        <td style="color:var(--down)">${r.stop_loss}</td>
-        <td style="color:var(--up)">${r.take_profit}</td>
-      </tr>`).join('');
-  } catch (e) {
-    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--danger)">加载失败</td></tr>';
-  }
 }
 
 /* ===== 预测验证 ===== */

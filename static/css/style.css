@@ -134,12 +134,10 @@ body {
 .main { flex: 1; margin-left: 230px; padding: 28px 36px; max-width: 1500px; }
 .page {
   display: none;
-  opacity: 0;
-  transition: opacity 0.2s ease-in-out;
 }
 .page.active {
   display: block;
-  opacity: 1;
+  animation: fadeIn 0.2s ease-in-out;
 }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(6px);} to { opacity: 1; transform: none;} }
 
