@@ -435,3 +435,9 @@ select.filter-select:focus {
   bottom: auto !important;
   top: 0 !important;
 }
+
+/* 隐藏关闭按钮，防止误点 */
+#waifu-tool .fa-close,
+#waifu-tool .fa-times {
+  display: none !important;
+}
