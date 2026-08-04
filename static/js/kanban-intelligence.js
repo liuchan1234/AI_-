@@ -362,13 +362,14 @@ const IntelligentKanban = {
     if (!stock) return null;
 
     const { name, predicted_return, code } = stock;
-    const returnPct = (predicted_return * 100).toFixed(2);
+    // predicted_return 已经是百分比数值（如8.01），不需要再乘100
+    const returnPct = predicted_return.toFixed(2);
 
-    if (predicted_return >= 0.15) {
+    if (predicted_return >= 15) {
       return `⚡⚡⚡ 发现超级大黑马！${name}(${code}) 预期收益竟然有${returnPct}%！！不过记得做好止损哦~ (ﾉ>ω<)ﾉ`;
-    } else if (predicted_return >= 0.10) {
+    } else if (predicted_return >= 10) {
       return `✨ ${name}看起来很不错哦~ 预期收益${returnPct}%！可以重点关注~ (๑•̀ㅂ•́)و✧`;
-    } else if (predicted_return >= 0.05) {
+    } else if (predicted_return >= 5) {
       return `${name}是个稳健的选择~ ${returnPct}%的收益，风险也相对小一些~ (｡･ω･｡)ﾉ゛`;
     }
 
