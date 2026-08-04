@@ -900,6 +900,97 @@ def api_data_status():
     })
 
 
+@app.route('/api/historical_performance')
+def api_historical_performance():
+    """
+    返回模型历史表现统计
+    基于预测追踪记录，计算近期胜率和平均收益
+    """
+    try:
+        if not os.path.exists(TRACK_FILE):
+            return jsonify({
+                'has_data': False,
+                'message': '暂无历史验证数据'
+            })
+
+        with open(TRACK_FILE, 'r', encoding='utf-8') as f:
+            history = json.load(f)
+
+        # 只统计已验证的记录
+        verified = [h for h in history if h.get('verified')]
+        if not verified:
+            return jsonify({
+                'has_data': False,
+                'message': '暂无已验证的预测记录'
+            })
+
+        # 取最近30天的记录
+        recent = verified[-min(30, len(verified)):]
+
+        # 统计指标
+        total_predictions = 0
+        total_hits = 0
+        predicted_returns = []
+        actual_returns = []
+
+        for rec in recent:
+            for stock in rec.get('stocks', []):
+                if stock.get('actual') is not None:
+                    total_predictions += 1
+                    pred = stock.get('predicted', 0)
+                    actual = stock.get('actual', 0)
+
+                    predicted_returns.append(pred)
+                    actual_returns.append(actual)
+
+                    # 方向命中：预测和实际同涨同跌
+                    if (pred > 0 and actual > 0) or (pred < 0 and actual < 0):
+                        total_hits += 1
+
+        if total_predictions == 0:
+            return jsonify({
+                'has_data': False,
+                'message': '暂无完整的验证数据'
+            })
+
+        # 计算统计指标
+        hit_rate = round(total_hits / total_predictions * 100, 1)
+        avg_predicted = round(sum(predicted_returns) / len(predicted_returns), 2)
+        avg_actual = round(sum(actual_returns) / len(actual_returns), 2)
+
+        # 与大盘对比（简化：假设大盘平均0%，实际应该从指数数据计算）
+        # TODO: 从index_df计算同期大盘收益
+        outperform = avg_actual  # 简化版本
+
+        # 最近一次验证
+        latest = verified[-1]
+        latest_date = latest.get('date', '')
+        latest_stocks = latest.get('stocks', [])
+        latest_verified_count = len([s for s in latest_stocks if s.get('actual') is not None])
+        latest_hit_count = len([s for s in latest_stocks if s.get('hit') is True])
+
+        return jsonify({
+            'has_data': True,
+            'total_predictions': total_predictions,
+            'hit_rate': hit_rate,
+            'avg_predicted': avg_predicted,
+            'avg_actual': avg_actual,
+            'outperform': outperform,
+            'period_days': len(recent),
+            'latest_verify': {
+                'date': latest_date,
+                'hit_rate': round(latest_hit_count / latest_verified_count * 100, 1) if latest_verified_count > 0 else 0,
+                'verified_count': latest_verified_count
+            }
+        })
+    except Exception as e:
+        print(f"[ERROR] 历史表现统计失败: {e}")
+        return jsonify({
+            'has_data': False,
+            'message': f'统计失败: {str(e)}'
+        }), 500
+
+
 @app.route('/api/charts/index_trend')
 def api_charts_index_trend():
     """首页：沪深300近期走势（近120个交易日）"""

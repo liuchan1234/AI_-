@@ -18,7 +18,8 @@ const API = {
   verifyDates: '/api/verify/available_dates',
   verifyTracking: '/api/verify/tracking',
   verifyStock: '/api/verify/stock',
-  dataStatus: '/api/data_status'
+  dataStatus: '/api/data_status',
+  historicalPerformance: '/api/historical_performance'
 };
 let ALL_CODES = []; // 供预测搜索提示
 
@@ -82,16 +83,45 @@ async function renderDashboard() {
   idxPctEl.textContent = fmtPct(idxPct);
   idxPctEl.className = 'card-sub ' + pctClass(idxPct);
   document.getElementById('marketState').textContent = document.body.dataset.marketState;
-  document.getElementById('icValue').textContent = ic.toFixed(3);
+
+  // IC显示优化：改为"信号强度"
+  const icValueEl = document.getElementById('icValue');
+  const icLevelEl = document.getElementById('icLevel');
+  icValueEl.textContent = ic.toFixed(3);
+
   const recentIc = document.body.dataset.recentIc ? parseFloat(document.body.dataset.recentIc) : null;
-  document.getElementById('icLevel').textContent = recentIc !== null
-    ? `近期IC ${recentIc.toFixed(3)}`
-    : (ic >= 0.05 ? '较强' : ic >= 0.03 ? '中等' : ic >= 0.02 ? '偏弱' : '失效');
+  const displayIc = recentIc !== null ? recentIc : ic;
+
+  // 转换为星级显示
+  let icStars = '';
+  let icText = '';
+  if (displayIc >= 0.08) {
+    icStars = '★★★★★';
+    icText = '很强';
+  } else if (displayIc >= 0.05) {
+    icStars = '★★★★☆';
+    icText = '较强';
+  } else if (displayIc >= 0.03) {
+    icStars = '★★★☆☆';
+    icText = '中等';
+  } else if (displayIc >= 0.02) {
+    icStars = '★★☆☆☆';
+    icText = '偏弱';
+  } else {
+    icStars = '★☆☆☆☆';
+    icText = '失效';
+  }
+
+  icLevelEl.innerHTML = `<span class="signal-stars">${icStars}</span> ${icText}`;
+
   document.getElementById('adviceValue').textContent = document.body.dataset.advice;
   document.getElementById('dashDate').textContent = '数据日期: ' + document.body.dataset.date;
 
   // 更新数据状态横幅
   await updateDataStatus();
+
+  // 加载历史表现
+  await loadHistoricalPerformance();
 
   // Top5 - 增加信号强度列
   const rows = JSON.parse(decodeURIComponent(document.body.dataset.top5 || '[]'));
@@ -109,6 +139,46 @@ async function renderDashboard() {
   // 加载图表
   renderIndexChart();
   renderIcChart();
+}
+
+/* ===== 历史表现加载 ===== */
+async function loadHistoricalPerformance() {
+  try {
+    const perf = await fetchJson(API.historicalPerformance);
+    const panel = document.getElementById('performancePanel');
+
+    if (!perf.has_data) {
+      panel.style.display = 'none';
+      return;
+    }
+
+    panel.style.display = 'block';
+
+    // 胜率
+    const hitRate = perf.hit_rate;
+    document.getElementById('perfHitRate').textContent = `${hitRate}%`;
+    document.getElementById('perfHitRate').className = 'card-value ' + (hitRate >= 60 ? 'up' : hitRate >= 50 ? '' : 'down');
+    document.getElementById('perfHitSub').textContent = `${perf.total_predictions}次预测`;
+
+    // 平均收益
+    const avgReturn = perf.avg_actual;
+    document.getElementById('perfAvgReturn').textContent = fmtPct(avgReturn);
+    document.getElementById('perfAvgReturn').className = 'card-value ' + pctClass(avgReturn);
+
+    // 跑赢大盘
+    const outperform = perf.outperform;
+    document.getElementById('perfOutperform').textContent = fmtPct(outperform);
+    document.getElementById('perfOutperform').className = 'card-value ' + pctClass(outperform);
+
+    // 样本数
+    document.getElementById('perfSample').textContent = `${perf.period_days}天`;
+    const latest = perf.latest_verify;
+    document.getElementById('perfPeriod').textContent = `最近: ${latest.date} (${latest.hit_rate}%)`;
+
+  } catch (e) {
+    console.error('加载历史表现失败:', e);
+    document.getElementById('performancePanel').style.display = 'none';
+  }
 }
 
 /* ===== 数据状态更新 ===== */

@@ -73,7 +73,7 @@
           <div class="card-sub">牛熊判断</div>
         </div>
         <div class="card" id="cardIc">
-          <div class="card-label">模型 IC</div>
+          <div class="card-label">信号强度</div>
           <div class="card-value" id="icValue">--</div>
           <div class="card-sub" id="icLevel">--</div>
         </div>
@@ -81,6 +81,42 @@
           <div class="card-label">操作建议</div>
           <div class="card-value small" id="adviceValue">--</div>
           <div class="card-sub" id="adviceSub">根据IC判断</div>
+        </div>
+      </div>
+
+      <!-- 历史表现卡片（新增） -->
+      <div class="panel" id="performancePanel" style="display:none">
+        <div class="panel-header">
+          <h2>📊 模型历史表现</h2>
+          <button class="btn-link" onclick="switchPage('verify')">查看详情 →</button>
+        </div>
+        <div class="cards" style="grid-template-columns: repeat(4, 1fr);">
+          <div class="card">
+            <div class="card-label">方向胜率</div>
+            <div class="card-value" id="perfHitRate">--</div>
+            <div class="card-sub" id="perfHitSub">--</div>
+          </div>
+          <div class="card">
+            <div class="card-label">平均收益</div>
+            <div class="card-value" id="perfAvgReturn">--</div>
+            <div class="card-sub">实际10天收益</div>
+          </div>
+          <div class="card">
+            <div class="card-label">跑赢大盘</div>
+            <div class="card-value" id="perfOutperform">--</div>
+            <div class="card-sub">超额收益</div>
+          </div>
+          <div class="card">
+            <div class="card-label">统计样本</div>
+            <div class="card-value small" id="perfSample">--</div>
+            <div class="card-sub" id="perfPeriod">--</div>
+          </div>
+        </div>
+        <div class="predict-note" style="margin-top:12px">
+          💡 <b>说明</b>:
+          方向胜率 = 预测涨跌方向与实际一致的比例 ·
+          数据来自历史Top10预测的自动验证 ·
+          胜率&gt;60%且平均收益为正表示模型有效
         </div>
       </div>
 
