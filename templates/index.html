@@ -347,46 +347,8 @@
 
 <div class="toast" id="toast"></div>
 
-<!-- Live2D看板娘 -->
-<script src="https://unpkg.com/oh-my-live2d@latest"></script>
-<script>
-  OML2D.loadOml2d({
-    dockedPosition: 'right',
-    models: [
-      {
-        path: 'https://model.oml2d.com/HK416-1-normal/model.json',
-        scale: 0.08,
-        position: [0, 60],
-        stageStyle: {
-          height: 350,
-          width: 280
-        }
-      }
-    ],
-    tips: {
-      style: {
-        width: 230,
-        height: 120,
-        left: 'calc(50% - 130px)',
-        top: '-60px'
-      },
-      idleTips: {
-        wordTheDay: function(wordTheDayData) {
-          return `${wordTheDayData.hitokoto} —— ${wordTheDayData.from}`;
-        }
-      },
-      copyTips: {
-        message: ['复制成功啦~ 记得注明出处哦！']
-      },
-      mobileStyle: {
-        width: 180,
-        height: 80,
-        left: 'calc(50% - 100px)',
-        top: '-40px'
-      }
-    }
-  });
-</script>
+<!-- Live2D看板娘 - 使用stevenjoezhang的版本（更稳定） -->
+<script src="https://fastly.jsdelivr.net/gh/stevenjoezhang/live2d-widget@latest/autoload.js"></script>
 
 <script src="/static/js/app.js"></script>
 </body>

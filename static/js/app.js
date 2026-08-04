@@ -1064,8 +1064,9 @@ function download(name, content) {
 /* ===== 看板娘对话管理 ===== */
 const KanbanMusume = {
   say(message) {
-    if (typeof OML2D !== 'undefined') {
-      OML2D.tipsMessage(message, 3000);
+    // stevenjoezhang/live2d-widget 使用 showMessage 方法
+    if (typeof showMessage !== 'undefined') {
+      showMessage(message, 4000, 9);
     }
   },
 
@@ -1122,7 +1123,7 @@ const KanbanMusume = {
     } else {
       greeting = '夜深了~ 早点休息，明天继续加油！';
     }
-    setTimeout(() => this.say(greeting), 2000);
+    setTimeout(() => this.say(greeting), 3000);
   }
 };
 
