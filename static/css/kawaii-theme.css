@@ -422,9 +422,17 @@ select.filter-select:focus {
   right: 80px !important;  /* 从右边缘往左偏移80px，避免遮挡按钮 */
   left: auto !important;
   top: auto !important;
-  z-index: 999 !important;
+  z-index: 9999 !important;  /* 提高层级 */
   transform: translateY(0) translateX(0) !important;
   margin: 0 !important;
+  display: block !important;  /* 强制显示 */
+  visibility: visible !important;  /* 强制可见 */
+  opacity: 1 !important;  /* 强制不透明 */
+}
+
+#waifu canvas {
+  display: block !important;
+  visibility: visible !important;
 }
 
 #waifu-tips {
@@ -434,22 +442,12 @@ select.filter-select:focus {
 #waifu-tool {
   bottom: auto !important;
   top: 0 !important;
+  display: block !important;
+  visibility: visible !important;
 }
 
-/* 隐藏关闭按钮，防止误点 */
+/* 隐藏关闭按钮，防止误点 - 只隐藏图标，不影响canvas */
 #waifu-tool .fa-close,
-#waifu-tool .fa-times,
-#waifu-tool span:last-child {
-  display: none !important;
-}
-
-/* 如果是按钮形式 */
-#waifu-tool button:last-child,
-#waifu-tool a:last-child {
-  display: none !important;
-}
-
-/* 通用：隐藏工具栏最后一个按钮（通常是关闭） */
-#waifu #waifu-tool > *:last-child {
+#waifu-tool .fa-times {
   display: none !important;
 }
