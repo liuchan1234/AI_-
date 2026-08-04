@@ -351,20 +351,31 @@
 <script src="https://fastly.jsdelivr.net/gh/stevenjoezhang/live2d-widget@latest/autoload.js"></script>
 
 <!-- 看板娘智能对话系统（必须在app.js之前加载） -->
-<script src="/static/js/kanban-intelligence.js"></script>
+<script src="/static/js/kanban-intelligence.js?v=2.0"></script>
 
 <!-- 主应用脚本 -->
-<script src="/static/js/app.js"></script>
+<script src="/static/js/app.js?v=2.0"></script>
 
 <!-- 初始化看板娘（确保所有脚本都加载完成） -->
 <script>
   // 等待所有脚本加载完成后初始化
   window.addEventListener('load', function() {
-    console.log('Checking IntelligentKanban:', typeof IntelligentKanban);
-    console.log('Checking showMessage:', typeof showMessage);
+    console.log('=== 看板娘智能系统调试 ===');
+    console.log('IntelligentKanban类型:', typeof IntelligentKanban);
+    console.log('showMessage函数类型:', typeof showMessage);
+    console.log('当前时间:', new Date().toLocaleString());
+
+    if (typeof IntelligentKanban !== 'undefined') {
+      console.log('✓ 智能对话系统已加载');
+      const ctx = IntelligentKanban.getContext();
+      console.log('当前上下文:', ctx);
+    } else {
+      console.error('✗ IntelligentKanban未加载！');
+    }
 
     // 延迟3秒后触发欢迎消息
     setTimeout(function() {
+      console.log('触发欢迎消息...');
       if (typeof IntelligentKanban !== 'undefined') {
         IntelligentKanban.welcome();
       } else {
