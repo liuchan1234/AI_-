@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>量化选股助手</title>
 <link rel="stylesheet" href="/static/css/style.css">
+<link rel="stylesheet" href="/static/css/kawaii-theme.css">
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
 </head>
 <body data-date="{{ date }}" data-index-close="{{ index_close }}" data-index-pct="{{ index_pct }}"
@@ -16,15 +17,15 @@
   <!-- 侧边导航 -->
   <aside class="sidebar" id="sidebar">
     <div class="logo">
-      <span class="logo-icon">📊</span>
-      <span class="logo-text">量化助手</span>
+      <span class="logo-icon">💖</span>
+      <span class="logo-text">量化助手<span class="logo-sub">KAWAII TRADING</span></span>
     </div>
     <nav class="nav">
       <a class="nav-item active" data-page="dashboard" href="#dashboard">
         <span class="nav-icon">🏠</span><span>总览看板</span>
       </a>
       <a class="nav-item" data-page="select" href="#select">
-        <span class="nav-icon">🎯</span><span>智能选股</span>
+        <span class="nav-icon">✨</span><span>智能选股</span>
       </a>
       <a class="nav-item" data-page="predict" href="#predict">
         <span class="nav-icon">🔮</span><span>个股预测</span>
@@ -345,6 +346,48 @@
 </div>
 
 <div class="toast" id="toast"></div>
+
+<!-- Live2D看板娘 -->
+<script src="https://unpkg.com/oh-my-live2d@latest"></script>
+<script>
+  OML2D.loadOml2d({
+    dockedPosition: 'right',
+    models: [
+      {
+        path: 'https://model.oml2d.com/HK416-1-normal/model.json',
+        scale: 0.08,
+        position: [0, 60],
+        stageStyle: {
+          height: 350,
+          width: 280
+        }
+      }
+    ],
+    tips: {
+      style: {
+        width: 230,
+        height: 120,
+        left: 'calc(50% - 130px)',
+        top: '-60px'
+      },
+      idleTips: {
+        wordTheDay: function(wordTheDayData) {
+          return `${wordTheDayData.hitokoto} —— ${wordTheDayData.from}`;
+        }
+      },
+      copyTips: {
+        message: ['复制成功啦~ 记得注明出处哦！']
+      },
+      mobileStyle: {
+        width: 180,
+        height: 80,
+        left: 'calc(50% - 100px)',
+        top: '-40px'
+      }
+    }
+  });
+</script>
+
 <script src="/static/js/app.js"></script>
 </body>
 </html>
