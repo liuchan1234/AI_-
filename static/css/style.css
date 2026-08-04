@@ -132,8 +132,15 @@ body {
 
 /* 主内容 */
 .main { flex: 1; margin-left: 230px; padding: 28px 36px; max-width: 1500px; }
-.page { display: none; animation: fadeIn 0.25s ease; }
-.page.active { display: block; }
+.page {
+  display: none;
+  opacity: 0;
+  transition: opacity 0.2s ease-in-out;
+}
+.page.active {
+  display: block;
+  opacity: 1;
+}
 @keyframes fadeIn { from { opacity: 0; transform: translateY(6px);} to { opacity: 1; transform: none;} }
 
 .page-header {

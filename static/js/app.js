@@ -64,14 +64,66 @@ async function fetchJson(url) {
   return res.json();
 }
 
+/* ===== 数据缓存 ===== */
+const DataCache = {
+  select: null,
+  report: null,
+  verify: null,
+  aiResults: null,
+  timestamp: {},
+
+  set(key, data) {
+    this[key] = data;
+    this.timestamp[key] = Date.now();
+  },
+
+  get(key, maxAge = 60000) { // 默认缓存60秒
+    if (!this[key]) return null;
+    const age = Date.now() - (this.timestamp[key] || 0);
+    if (age > maxAge) return null;
+    return this[key];
+  },
+
+  clear(key) {
+    if (key) {
+      this[key] = null;
+      delete this.timestamp[key];
+    } else {
+      this.select = null;
+      this.report = null;
+      this.verify = null;
+      this.timestamp = {};
+    }
+  }
+};
+
 /* ===== 页面切换 ===== */
 function switchPage(name) {
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.page === name));
-  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-  document.getElementById('page-' + name).classList.add('active');
-  if (name === 'select') loadSelect();
-  if (name === 'report') loadReport();
-  if (name === 'verify') initVerify();
+
+  // 添加淡出淡入效果
+  const pages = document.querySelectorAll('.page');
+  pages.forEach(p => {
+    if (p.classList.contains('active')) {
+      p.style.opacity = '0';
+      setTimeout(() => {
+        p.classList.remove('active');
+        p.style.opacity = '1';
+      }, 150);
+    }
+  });
+
+  setTimeout(() => {
+    const targetPage = document.getElementById('page-' + name);
+    targetPage.style.opacity = '0';
+    targetPage.classList.add('active');
+    setTimeout(() => targetPage.style.opacity = '1', 50);
+
+    // 懒加载：只在第一次进入或数据过期时加载
+    if (name === 'select') loadSelectCached();
+    if (name === 'report') loadReportCached();
+    if (name === 'verify') initVerifyCached();
+  }, 150);
 }
 
 /* ===== 首页看板 ===== */
@@ -297,14 +349,30 @@ async function renderIcChart() {
   } catch (e) {}
 }
 
-/* ===== 智能选股 ===== */
+/* ===== 智能选股（带缓存） ===== */
+async function loadSelectCached() {
+  const topN = document.getElementById('fTopN').value;
+  const industry = document.getElementById('fIndustry').value;
+  const exclude = document.getElementById('fExcludeST').checked ? 'st' : '';
+
+  const cacheKey = `select_${topN}_${industry}_${exclude}`;
+  const cached = DataCache.get(cacheKey, 300000); // 缓存5分钟
+
+  if (cached) {
+    renderSelectTable(cached.data, cached.aiResults, cached.spark);
+    return;
+  }
+
+  await loadSelect();
+}
+
 async function loadSelect() {
   const topN = document.getElementById('fTopN').value;
   const industry = document.getElementById('fIndustry').value;
   const exclude = document.getElementById('fExcludeST').checked ? 'st' : '';
   const url = `${API.select}?top_n=${topN}&industry=${encodeURIComponent(industry)}&exclude=${exclude}`;
   const tbody = document.querySelector('#selectTable tbody');
-  tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--text-dim)">加载中...</td></tr>';
+  tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--text-muted);padding:40px">加载中...</td></tr>';
   try {
     // 并行获取选股结果 + AI分析结果
     const [data, aiRes] = await Promise.all([
@@ -318,63 +386,77 @@ async function loadSelect() {
     try {
       spark = await fetchJson(API.sparkline + '?' + codes.map(c => 'code=' + c).join('&'));
     } catch (e) {}
-    tbody.innerHTML = data.map((r, i) => {
-      const ai = aiResults[r.code] || {};
-      const aiTag = ai.verdict
-        ? `<span class="ai-tag ai-${ai.verdict}">${ai.verdict}</span>`
-        : '<span style="color:var(--text-muted)">--</span>';
-      const aiReason = ai.reason
-        ? `<div style="color:var(--text-muted);font-size:11px;max-width:180px;line-height:1.4">${ai.reason}</div>`
-        : '';
-      const newsBtn = (ai.news_summary && ai.news_summary.length > 0)
-        ? `<button class="ai-btn-detail" onclick="event.stopPropagation();openNews('${r.code}','${r.name}')">📰 新闻</button>`
-        : '';
-      const sparkData = spark[r.code] || [];
-      const signalStars = getSignalStars(r.predicted_return);
-      const signalText = getSignalText(r.predicted_return);
-      return `
-      <tr onclick="searchCode('${r.code}')">
-        <td><span class="rank-badge ${i === 0 ? 'top' : ''}">${r.rank}</span></td>
-        <td class="code-cell">${r.code}</td>
-        <td class="stock-name">${r.name}</td>
-        <td>${r.industry || '--'}</td>
-        <td>${r.close}</td>
-        <td class="${pctClass(r.predicted_return)}">
-          ${fmtPct(r.predicted_return)}
-          <div style="color:var(--text-muted);font-size:11px">
-            <span class="signal-stars">${signalStars}</span> ${signalText}
-          </div>
-        </td>
-        <td style="color:${r.confidence >= 80 ? 'var(--good)' : r.confidence >= 60 ? 'var(--warning)' : 'var(--down)'}">${r.confidence}</td>
-        <td><div class="spark-cell" data-spark="${r.code}"></div></td>
-        <td>${aiTag}${aiReason}</td>
-        <td><div style="display:flex;gap:4px">${newsBtn}<button class="ai-btn-detail" onclick="event.stopPropagation();openChat('${r.code}','${r.name}')">💬 追问</button></div></td>
-      </tr>`;
-    }).join('');
-    // 渲染迷你趋势图
-    if (typeof echarts !== 'undefined') {
-      data.forEach(r => {
-        const sparkData = spark[r.code] || [];
-        const cell = document.querySelector(`.spark-cell[data-spark="${r.code}"]`);
-        if (cell && sparkData.length > 1) {
-          const c = echarts.init(cell);
-          c.setOption({
-            grid: { left: 2, right: 2, top: 4, bottom: 4 },
-            xAxis: { type: 'category', show: false, data: sparkData.map((_, i) => i) },
-            yAxis: { type: 'value', show: false },
-            series: [{
-              type: 'line', data: sparkData, symbol: 'none', smooth: true,
-              lineStyle: { width: 1.5, color: sparkData[sparkData.length-1] >= sparkData[0] ? '#e34948' : '#199e70' }
-            }]
-          });
-        }
-      });
-    }
-    ALL_CODES = data.map(r => ({ code: r.code, name: r.name }));
-    const aiStatusEl = document.getElementById('aiStatus');
-    aiStatusEl.textContent = aiRes.status ? `🤖 AI新闻分析：${aiRes.status}` : '';
+
+    // 缓存数据
+    const cacheKey = `select_${topN}_${industry}_${exclude}`;
+    DataCache.set(cacheKey, { data, aiResults, spark });
+
+    renderSelectTable(data, aiResults, spark);
   } catch (e) {
-    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--danger)">加载失败</td></tr>';
+    tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;color:var(--critical);padding:40px">加载失败: ${e.message}</td></tr>`;
+  }
+}
+
+function renderSelectTable(data, aiResults, spark) {
+  const tbody = document.querySelector('#selectTable tbody');
+  tbody.innerHTML = data.map((r, i) => {
+    const ai = aiResults[r.code] || {};
+    const aiTag = ai.verdict
+      ? `<span class="ai-tag ai-${ai.verdict}">${ai.verdict}</span>`
+      : '<span style="color:var(--text-muted)">--</span>';
+    const aiReason = ai.reason
+      ? `<div style="color:var(--text-muted);font-size:11px;max-width:180px;line-height:1.4">${ai.reason}</div>`
+      : '';
+    const newsBtn = (ai.news_summary && ai.news_summary.length > 0)
+      ? `<button class="ai-btn-detail" onclick="event.stopPropagation();openNews('${r.code}','${r.name}')">📰 新闻</button>`
+      : '';
+    const sparkData = spark[r.code] || [];
+    const signalStars = getSignalStars(r.predicted_return);
+    const signalText = getSignalText(r.predicted_return);
+    return `
+    <tr onclick="searchCode('${r.code}')">
+      <td><span class="rank-badge ${i === 0 ? 'top' : ''}">${r.rank}</span></td>
+      <td class="code-cell">${r.code}</td>
+      <td class="stock-name">${r.name}</td>
+      <td>${r.industry || '--'}</td>
+      <td>${r.close}</td>
+      <td class="${pctClass(r.predicted_return)}">
+        ${fmtPct(r.predicted_return)}
+        <div style="color:var(--text-muted);font-size:11px">
+          <span class="signal-stars">${signalStars}</span> ${signalText}
+        </div>
+      </td>
+      <td style="color:${r.confidence >= 80 ? 'var(--good)' : r.confidence >= 60 ? 'var(--warning)' : 'var(--down)'}">${r.confidence}</td>
+      <td><div class="spark-cell" data-spark="${r.code}"></div></td>
+      <td>${aiTag}${aiReason}</td>
+      <td><div style="display:flex;gap:4px">${newsBtn}<button class="ai-btn-detail" onclick="event.stopPropagation();openChat('${r.code}','${r.name}')">💬 追问</button></div></td>
+    </tr>`;
+  }).join('');
+
+  // 渲染迷你趋势图
+  if (typeof echarts !== 'undefined') {
+    data.forEach(r => {
+      const sparkData = spark[r.code] || [];
+      const cell = document.querySelector(`.spark-cell[data-spark="${r.code}"]`);
+      if (cell && sparkData.length > 1) {
+        const c = echarts.init(cell);
+        c.setOption({
+          grid: { left: 2, right: 2, top: 4, bottom: 4 },
+          xAxis: { type: 'category', show: false, data: sparkData.map((_, i) => i) },
+          yAxis: { type: 'value', show: false },
+          series: [{
+            type: 'line', data: sparkData, symbol: 'none', smooth: true,
+            lineStyle: { width: 1.5, color: sparkData[sparkData.length-1] >= sparkData[0] ? '#e34948' : '#199e70' }
+          }]
+        });
+      }
+    });
+  }
+
+  ALL_CODES = data.map(r => ({ code: r.code, name: r.name }));
+  const aiStatusEl = document.getElementById('aiStatus');
+  if (aiResults && Object.keys(aiResults).length > 0) {
+    aiStatusEl.textContent = '🤖 AI新闻分析：已完成';
   }
 }
 
@@ -406,6 +488,8 @@ async function runFullRefresh() {
   toast('正在更新数据并重新选股，请稍候...');
   try {
     await fetch(API.refreshAi, { method: 'POST' });
+    // 清空缓存
+    DataCache.clear();
     // 数据更新完 → 重新选股 → 触发AI分析（后端自动串联）
     setTimeout(() => { loadSelect(); st.textContent = '🔄 数据更新中，正在重新选股...'; }, 5000);
     setTimeout(() => { loadSelect(); st.textContent = '🤖 已更新，正在AI分析新闻...'; }, 60000);
@@ -571,8 +655,54 @@ function renderPriceLadder(d) {
   });
 }
 
-/* ===== 预测报告 ===== */
+/* ===== 预测报告（带缓存） ===== */
+async function loadReportCached() {
+  const cached = DataCache.get('report', 300000); // 缓存5分钟
+  if (cached) {
+    renderReportTable(cached);
+    return;
+  }
+  await loadReport();
+}
+
 async function loadReport() {
+  const tbody = document.querySelector('#reportTable tbody');
+  tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--text-muted);padding:40px">加载中...</td></tr>';
+  try {
+    const data = await fetchJson(API.report);
+    DataCache.set('report', data);
+    renderReportTable(data);
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--critical);padding:40px">加载失败: ${e.message}</td></tr>`;
+  }
+}
+
+function renderReportTable(data) {
+  const tbody = document.querySelector('#reportTable tbody');
+  tbody.innerHTML = data.map(r => `
+    <tr>
+      <td><span class="rank-badge">${r.rank}</span></td>
+      <td class="code-cell">${r.code}</td>
+      <td class="stock-name">${r.name}</td>
+      <td>${r.industry || '--'}</td>
+      <td>${r.close}</td>
+      <td class="${pctClass(r.predicted_return)}">${r.target}</td>
+      <td class="${pctClass(r.predicted_return)}">${fmtPct(r.predicted_return)}</td>
+      <td class="down">${r.stop_loss}</td>
+      <td class="up">${r.take_profit}</td>
+    </tr>
+  `).join('');
+}
+
+/* ===== 预测验证（带缓存） ===== */
+async function initVerifyCached() {
+  const cached = DataCache.get('verify_dates', 600000); // 缓存10分钟
+  if (cached) {
+    renderVerifyDates(cached);
+    return;
+  }
+  await initVerify();
+}
   const tbody = document.querySelector('#reportTable tbody');
   tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--text-dim)">加载中...</td></tr>';
   try {
@@ -600,29 +730,36 @@ async function initVerify() {
   if (!verifyLoaded) {
     try {
       const data = await fetchJson(API.verifyDates);
-      // 用原生日期选择器，限制范围（最早/最晚交易日）
-      const picker = document.getElementById('vDate');
-      if (data.dates && data.dates.length) {
-        picker.min = data.dates[0];
-        picker.max = data.latest_data;
-        picker.value = data.latest_data;
-      }
-      // 个股回测的日期默认值
-      const stockDate = document.getElementById('stockDate');
-      if (stockDate && data.latest_data) stockDate.max = data.latest_data;
-      // 显示数据状态
-      const info = document.getElementById('verifyInfo');
-      const hint = document.getElementById('vDateHint');
-      if (data.latest_data && data.today) {
-        const stale = data.latest_data < data.today ? ' ⚠️数据未更新到今日' : '';
-        info.textContent = `数据最新: ${data.latest_data} | 今日: ${data.today}${stale} | 共${data.available_count}个交易日可选`;
-        hint.textContent = '选最新日期将显示"待验证"';
-      }
-      loadVerify();
+      DataCache.set('verify_dates', data);
+      renderVerifyDates(data);
       verifyLoaded = true;
-    } catch (e) {}
+    } catch (e) {
+      console.error('初始化验证页失败:', e);
+    }
   }
   loadTracking();
+}
+
+function renderVerifyDates(data) {
+  // 用原生日期选择器，限制范围（最早/最晚交易日）
+  const picker = document.getElementById('vDate');
+  if (data.dates && data.dates.length) {
+    picker.min = data.dates[0];
+    picker.max = data.latest_data;
+    picker.value = data.latest_data;
+  }
+  // 个股回测的日期默认值
+  const stockDate = document.getElementById('stockDate');
+  if (stockDate && data.latest_data) stockDate.max = data.latest_data;
+  // 显示数据状态
+  const info = document.getElementById('verifyInfo');
+  const hint = document.getElementById('vDateHint');
+  if (data.latest_data && data.today) {
+    const stale = data.latest_data < data.today ? ' ⚠️数据未更新到今日' : '';
+    info.textContent = `数据最新: ${data.latest_data} | 今日: ${data.today}${stale} | 共${data.available_count}个交易日可选`;
+    hint.textContent = '选最新日期将显示"待验证"';
+  }
+  loadVerify();
 }
 
 async function loadTracking() {
@@ -803,6 +940,8 @@ async function refreshData() {
   toast('正在更新数据，请稍候（可能需要1-3分钟）...');
   try {
     await fetch(API.refresh, { method: 'POST' });
+    // 清空所有缓存
+    DataCache.clear();
     location.reload();
   } catch (e) {
     toast('更新失败');
