@@ -347,23 +347,29 @@
 
 <div class="toast" id="toast"></div>
 
-<!-- Live2D看板娘 - 使用autoload简化版 -->
-<script src="https://fastly.jsdelivr.net/gh/stevenjoezhang/live2d-widget@latest/autoload.js"></script>
+<!-- Live2D看板娘 - 使用最新版本 v1 -->
+<script src="https://fastly.jsdelivr.net/npm/live2d-widgets@1.0.1/dist/autoload.js"></script>
 
 <!-- 看板娘智能对话系统（必须在app.js之前加载） -->
-<script src="/static/js/kanban-intelligence.js?v=2.0"></script>
+<script src="/static/js/kanban-intelligence.js?v=2.1"></script>
 
 <!-- 主应用脚本 -->
-<script src="/static/js/app.js?v=2.0"></script>
+<script src="/static/js/app.js?v=2.1"></script>
 
 <!-- 初始化看板娘（确保所有脚本都加载完成） -->
 <script>
   // 等待看板娘完全加载
   function waitForLive2D() {
     console.log('=== 看板娘智能系统调试 ===');
+    console.log('屏幕宽度:', screen.width, 'px');
     console.log('IntelligentKanban类型:', typeof IntelligentKanban);
     console.log('showMessage函数类型:', typeof showMessage);
     console.log('当前时间:', new Date().toLocaleString());
+
+    if (screen.width < 768) {
+      console.warn('⚠️ 屏幕宽度小于768px，看板娘不会显示（这是Live2D的限制）');
+      return;
+    }
 
     if (typeof showMessage === 'undefined') {
       console.log('⏳ showMessage未就绪，1秒后重试...');
