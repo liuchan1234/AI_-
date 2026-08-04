@@ -64,6 +64,12 @@ EXTRA_FACTORS = [
 ]
 ALL_FACTORS = BASE_FACTORS + EXTRA_FACTORS
 
+# 行业因子（依赖 industry 列，数据可能缺失）
+INDUSTRY_FACTORS = ['industry_ret_today', 'industry_mom_5', 'industry_mom_20',
+                    'stock_vs_industry', 'stock_vs_industry_5', 'neutral_mom_20']
+# 回测用因子：排除行业因子（回测数据可能无行业列）
+BACKTEST_FACTORS = [f for f in ALL_FACTORS if f not in INDUSTRY_FACTORS]
+
 
 # ================================================================
 # 数据计算核心
@@ -170,9 +176,10 @@ def compute_factors(df, index_df):
         )
         df['neutral_mom_20'] = df['momentum_20'] - df['industry_mom_20']
     else:
+        # 无行业数据时用0填充（避免行业因子全NaN导致回测失败）
         for c in ['industry_ret_today', 'industry_mom_5', 'industry_mom_20',
                   'stock_vs_industry', 'stock_vs_industry_5', 'neutral_mom_20']:
-            df[c] = np.nan
+            df[c] = 0
 
     # 预测标签
     if 'future_return_10' not in df.columns:
@@ -377,6 +384,50 @@ def _flog(msg):
     sys.stdout.flush()
 
 
+def _load_industry_map():
+    """
+    加载行业分类映射 {code: industry}
+    优先从本地 stock_industry.csv，否则从 baostock 获取
+    """
+    # 尝试本地文件
+    industry_file = os.path.join(DATA_DIR, 'stock_industry.csv')
+    if os.path.exists(industry_file):
+        try:
+            df = pd.read_csv(industry_file, encoding='utf-8-sig')
+            if 'code' in df.columns and 'industry' in df.columns:
+                return dict(zip(df['code'].astype(str), df['industry'].astype(str)))
+        except Exception:
+            pass
+
+    # 从 baostock 获取
+    try:
+        import baostock as bs
+        bs.login()
+        rs = bs.query_hs300_stocks()
+        stocks = []
+        while (rs.error_code == '0') & rs.next():
+            stocks.append(rs.get_row_data())
+        result = {}
+        for row in stocks:
+            code = row[1] if len(row) > 1 else ''
+            if not code:
+                continue
+            ind_rs = bs.query_stock_industry(code=code)
+            while (ind_rs.error_code == '0') & ind_rs.next():
+                r = ind_rs.get_row_data()
+                if len(r) > 3 and r[3]:
+                    result[code] = r[3]
+        bs.logout()
+        # 保存到本地
+        if result:
+            pd.DataFrame([{'code': k, 'industry': v} for k, v in result.items()]
+                         ).to_csv(industry_file, index=False, encoding='utf-8-sig')
+        return result
+    except Exception as e:
+        _flog(f"[行业] 获取失败: {e}")
+        return {}
+
+
 def full_download():
     """
     全量下载：从 baostock 拉取 HS300 全部数据（首次部署/无数据时用）
@@ -452,6 +503,18 @@ def full_download():
         raw['date'] = pd.to_datetime(raw['date'])
         raw = raw.dropna(subset=['close'])
         raw = raw.sort_values(['code', 'date']).reset_index(drop=True)
+
+        # 合并行业分类（缺失行业会导致行业因子全NaN，回测失败）
+        if 'industry' not in raw.columns:
+            try:
+                industry_map = _load_industry_map()
+                if industry_map:
+                    raw['industry'] = raw['code'].map(industry_map)
+                    _flog(f"[全量下载] 已合并行业分类: {raw['industry'].notna().sum()} 条有行业")
+            except Exception as e:
+                _flog(f"[全量下载] 行业合并失败: {e}")
+                raw['industry'] = '未知'
+
         raw.to_csv(RAW_DATA_FILE, index=False, encoding='utf-8-sig')
         _flog(f"[全量下载] 个股数据已保存: {len(raw)} 条, {raw['code'].nunique()} 只")
 
@@ -928,7 +991,7 @@ def _resolve_valid_date(features, target, max_back=10):
         d = target - pd.Timedelta(days=i)
         if d in all_dates:
             day = features[features['date'] == d]
-            if len(day.dropna(subset=ALL_FACTORS)) >= 5:
+            if len(day.dropna(subset=BACKTEST_FACTORS)) >= 5:
                 return d
     # 兜底：取最近的交易日
     before = [x for x in all_dates if x <= target]
