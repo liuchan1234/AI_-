@@ -15,7 +15,8 @@ const API = {
   kline: '/api/charts/kline',
   sparkline: '/api/charts/sparkline',
   verifyBacktest: '/api/verify/backtest',
-  verifyDates: '/api/verify/available_dates'
+  verifyDates: '/api/verify/available_dates',
+  verifyTracking: '/api/verify/tracking'
 };
 let ALL_CODES = []; // 供预测搜索提示
 
@@ -451,6 +452,51 @@ async function initVerify() {
       verifyLoaded = true;
     } catch (e) {}
   }
+  loadTracking();
+}
+
+async function loadTracking() {
+  const el = document.getElementById('trackList');
+  if (!el) return;
+  try {
+    const data = await fetchJson(API.verifyTracking);
+    const records = data.records || [];
+    if (records.length === 0) {
+      el.innerHTML = '<div class="predict-note">暂无追踪记录。每天16:05更新时会自动记录Top10预测，10天后自动验证。</div>';
+      return;
+    }
+    el.innerHTML = records.map((rec, ri) => {
+      const verified = rec.verified;
+      const hitCount = rec.stocks.filter(s => s.hit === true).length;
+      const total = rec.stocks.length;
+      const statusBadge = verified
+        ? `<span class="ai-tag ${hitCount/total >= 0.6 ? 'ai-关注' : 'ai-回避'}">命中 ${hitCount}/${total}</span>`
+        : `<span class="ai-tag ai-中性">待验证</span>`;
+      const rows = rec.stocks.map((s, i) => `
+        <tr>
+          <td>${i + 1}</td>
+          <td class="code-cell">${s.code}</td>
+          <td class="stock-name">${s.name}</td>
+          <td>${s.close}</td>
+          <td class="${pctClass(s.predicted)}">${fmtPct(s.predicted)}</td>
+          <td>${s.target}</td>
+          <td>${s.actual !== null && s.actual !== undefined ? `<span class="${pctClass(s.actual)}">${fmtPct(s.actual)}</span>` : '<span style="color:var(--text-muted)">待到期</span>'}</td>
+          <td>${s.hit === true ? '<span class="ai-tag ai-关注">✓</span>' : s.hit === false ? '<span class="ai-tag ai-回避">✗</span>' : '<span style="color:var(--text-muted)">-</span>'}</td>
+        </tr>`).join('');
+      return `
+        <div style="margin-bottom:20px">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+            <b>预测日 ${rec.date}</b>
+            <span style="color:var(--text-muted);font-size:12px">到期 ${rec.target_date || '待计算'}</span>
+            ${statusBadge}
+          </div>
+          <table class="data-table" style="font-size:12.5px">
+            <thead><tr><th>#</th><th>代码</th><th>名称</th><th>现价</th><th>预测</th><th>目标价</th><th>实际</th><th>命中</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>`;
+    }).join('');
+  } catch (e) {}
 }
 
 async function loadVerify() {

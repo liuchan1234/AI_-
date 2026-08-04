@@ -514,6 +514,9 @@ def refresh_all():
             pickle.dump(model, f)
         latest.to_csv(os.path.join(DATA_DIR, 'latest_prediction.csv'), index=False, encoding='utf-8-sig')
 
+        # 保存预测追踪快照（Top10，供10天后验证）
+        _save_prediction_snapshot(latest, latest_date)
+
         _state['raw_df'] = raw
         _state['index_df'] = index_df
         _state['model'] = model
@@ -778,6 +781,118 @@ def api_charts_sparkline():
 # ================================================================
 # 预测验证
 # ================================================================
+TRACK_FILE = os.path.join(DATA_DIR, 'prediction_track.json')
+
+
+def _save_prediction_snapshot(latest, latest_date):
+    """
+    保存预测快照（Top10）：记录预测日期、股票、预测收益、目标价
+    供10天后自动验证
+    """
+    try:
+        track_file = TRACK_FILE
+        # 加载已有追踪记录
+        history = []
+        if os.path.exists(track_file):
+            try:
+                with open(track_file, 'r', encoding='utf-8') as f:
+                    history = json.load(f)
+            except Exception:
+                history = []
+
+        top10 = latest.head(10)
+        snapshot_date = str(pd.Timestamp(latest_date).date())
+        # 防止重复（同一天只存一次）
+        history = [h for h in history if h.get('date') != snapshot_date]
+
+        snapshot = {
+            'date': snapshot_date,
+            'target_date': None,  # 10个交易日后，稍后计算
+            'verified': False,
+            'stocks': []
+        }
+        for _, r in top10.iterrows():
+            cur = float(r['close'])
+            pred = float(r['predicted_return'])
+            snapshot['stocks'].append({
+                'code': str(r['code']),
+                'name': str(r['name']),
+                'close': round(cur, 2),
+                'predicted': round(pred * 100, 2),
+                'target': round(cur * (1 + pred), 2),
+                'actual': None,
+                'hit': None,
+            })
+
+        # 计算10个交易日后的日期（用真实交易日数据）
+        raw = _state['raw_df']
+        raw['date'] = pd.to_datetime(raw['date'])
+        dates = sorted(raw['date'].unique())
+        after = [d for d in dates if d > pd.Timestamp(snapshot_date)]
+        if len(after) >= 10:
+            snapshot['target_date'] = str(after[9].date())
+
+        history.append(snapshot)
+        # 只保留最近60条
+        history = history[-60:]
+
+        with open(track_file, 'w', encoding='utf-8') as f:
+            json.dump(history, f, ensure_ascii=False, indent=1)
+    except Exception as e:
+        print(f"[追踪] 保存快照失败: {e}")
+
+
+def _verify_snapshots():
+    """检查是否有已到期的预测快照需要验证"""
+    try:
+        if not os.path.exists(TRACK_FILE):
+            return
+        with open(TRACK_FILE, 'r', encoding='utf-8') as f:
+            history = json.load(f)
+
+        raw = _state['raw_df']
+        changed = False
+        for snap in history:
+            if snap.get('verified'):
+                continue
+            target_date = snap.get('target_date')
+            if not target_date:
+                continue
+            # 检查目标日期是否有数据（已到期）
+            tdt = pd.Timestamp(target_date)
+            has_data = (raw['date'] >= tdt).any()
+            if not has_data:
+                continue
+            # 验证每只股票
+            for stock in snap['stocks']:
+                actual = _future_return(stock['code'], snap['date'])
+                if actual is not None:
+                    stock['actual'] = round(actual * 100, 2)
+                    stock['hit'] = bool((stock['predicted'] > 0) == (actual > 0))
+            snap['verified'] = True
+            changed = True
+
+        if changed:
+            with open(TRACK_FILE, 'w', encoding='utf-8') as f:
+                json.dump(history, f, ensure_ascii=False, indent=1)
+    except Exception as e:
+        print(f"[追踪] 验证快照失败: {e}")
+
+
+@app.route('/api/verify/tracking')
+def api_verify_tracking():
+    """获取预测追踪记录"""
+    _verify_snapshots()
+    if not os.path.exists(TRACK_FILE):
+        return jsonify({'records': []})
+    try:
+        with open(TRACK_FILE, 'r', encoding='utf-8') as f:
+            history = json.load(f)
+        return jsonify({'records': list(reversed(history))})
+    except Exception:
+        return jsonify({'records': []})
+
+
 def _future_return(code, date, days=10):
     """计算某股票在date之后的days个交易日的实际收益"""
     raw = _state['raw_df']
