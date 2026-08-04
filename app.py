@@ -1116,9 +1116,13 @@ def api_verify_available_dates():
     raw['date'] = pd.to_datetime(raw['date'])
     dates = sorted(raw['date'].unique())
     # 只返回有足够未来数据的日期（至少10个交易日后有数据）
-    last = dates[-1]
-    cutoff = last - pd.Timedelta(days=30)  # 粗略，取最后约20个交易日
-    valid = [d.strftime('%Y-%m-%d') for d in dates if d <= cutoff]
+    # 用真实交易日判断：从末尾往前数第10个交易日之后都可选
+    valid = []
+    # 计算每只股票平均有多少个交易日后可用（取最稳的：数据最后一天往前推10个交易日）
+    if len(dates) > 10:
+        # 最后一个有"10天未来数据"的日期 = 倒数第11个交易日
+        cutoff_date = dates[-11]
+        valid = [d.strftime('%Y-%m-%d') for d in dates if d <= cutoff_date]
     return jsonify({'dates': valid[-100:]})
 
 
