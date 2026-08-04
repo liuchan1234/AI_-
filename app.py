@@ -1068,14 +1068,25 @@ def api_verify_backtest():
         # 排序取TopN
         day = day.sort_values('predicted_return', ascending=False).head(top_n)
 
-        # 计算实际收益
+        # 计算实际收益（未到期股票标记为待验证，不丢弃）
         results = []
         hit = 0
+        pending = 0
         for _, r in day.iterrows():
             actual = _future_return(r['code'], target)
-            if actual is None:
-                continue
             pred = float(r['predicted_return'])
+            if actual is None:
+                pending += 1
+                results.append({
+                    'code': str(r['code']),
+                    'name': str(r['name']),
+                    'close': round(float(r['close']), 2),
+                    'predicted': round(pred * 100, 2),
+                    'actual': None,
+                    'hit': None,
+                    'pending': True,
+                })
+                continue
             correct = bool((pred > 0) == (actual > 0))  # 方向一致即命中
             if correct:
                 hit += 1
@@ -1086,16 +1097,20 @@ def api_verify_backtest():
                 'predicted': round(pred * 100, 2),
                 'actual': round(actual * 100, 2),
                 'hit': correct,
+                'pending': False,
             })
 
-        total = len(results)
+        verified = [r for r in results if not r.get('pending')]
+        total = len(verified)
         hit_rate = round(hit / total * 100, 1) if total > 0 else 0
-        avg_pred = round(sum(r['predicted'] for r in results) / total, 2) if total > 0 else 0
-        avg_actual = round(sum(r['actual'] for r in results) / total, 2) if total > 0 else 0
+        avg_pred = round(sum(r['predicted'] for r in verified) / total, 2) if total > 0 else 0
+        avg_actual = round(sum(r['actual'] for r in verified) / total, 2) if total > 0 else 0
 
         return jsonify({
             'date': str(target.date()),
-            'top_n': total,
+            'top_n': len(results),
+            'verified_count': total,
+            'pending_count': pending,
             'hit_rate': hit_rate,
             'hit_count': hit,
             'avg_predicted': avg_pred,
@@ -1116,22 +1131,15 @@ def api_verify_available_dates():
     raw['date'] = pd.to_datetime(raw['date'])
     dates = sorted(raw['date'].unique())
 
-    # 用交易日历表：每个日期标记其"之后的交易日数"
-    # 可回测 = 该日之后至少有10个交易日（能算10天收益）
+    # 返回所有交易日（最新到数据最后一天），用户可选任意日期
+    # 未到期（10天后无数据）的日期，回测会标记为"待验证"
     n_days = len(dates)
-    valid = []
-    for i, d in enumerate(dates):
-        days_after = n_days - 1 - i  # 该日之后的交易日数
-        if days_after >= 10:
-            valid.append(d.strftime('%Y-%m-%d'))
-
-    # 同时返回每个日期的"可用状态"（前端可显示）
     return jsonify({
-        'dates': valid[-100:],
+        'dates': [d.strftime('%Y-%m-%d') for d in dates[-200:]],  # 最近200个交易日
         'latest_data': str(dates[-1].date()),
         'today': str(pd.Timestamp.now().date()),
         'total_trading_days': n_days,
-        'available_count': len(valid),
+        'available_count': min(n_days, 200),
     })
 
 

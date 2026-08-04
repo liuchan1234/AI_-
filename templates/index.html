@@ -229,8 +229,9 @@
         <div class="panel-header">
           <h2>历史回测验证</h2>
           <div class="header-actions">
-            <select id="vDate" class="filter-select"></select>
-            <button class="btn-primary" onclick="loadVerify()">验证</button>
+            <input type="date" id="vDate" class="filter-select" value=""
+                   onchange="loadVerify()" max="2026-08-03">
+            <span style="color:var(--text-muted);font-size:12px" id="vDateHint"></span>
           </div>
         </div>
         <!-- 统计卡片 -->

@@ -446,15 +446,24 @@ async function initVerify() {
   if (!verifyLoaded) {
     try {
       const data = await fetchJson(API.verifyDates);
-      const sel = document.getElementById('vDate');
-      sel.innerHTML = data.dates.map(d => `<option value="${d}">${d}</option>`).join('');
+      // 用原生日期选择器，限制范围（最早/最晚交易日）
+      const picker = document.getElementById('vDate');
+      if (data.dates && data.dates.length) {
+        picker.min = data.dates[0];
+        picker.max = data.latest_data;
+        // 默认选最新有完整10天数据的日期（若存在），否则选最新
+        const fullyVerified = [...data.dates].reverse().find(d => d <= data.latest_data);
+        picker.value = data.latest_data;
+      }
       // 显示数据状态
       const info = document.getElementById('verifyInfo');
+      const hint = document.getElementById('vDateHint');
       if (data.latest_data && data.today) {
         const stale = data.latest_data < data.today ? ' ⚠️数据未更新到今日' : '';
-        info.textContent = `数据最新: ${data.latest_data} | 今日: ${data.today}${stale} | 可选${data.available_count}个日期`;
+        info.textContent = `数据最新: ${data.latest_data} | 今日: ${data.today}${stale} | 共${data.available_count}个交易日可选`;
+        hint.textContent = '选最新日期将显示"待验证"';
       }
-      if (data.dates.length) loadVerify();
+      loadVerify();
       verifyLoaded = true;
     } catch (e) {}
   }
@@ -514,14 +523,29 @@ async function loadVerify() {
     const data = await fetchJson(`${API.verifyBacktest}?date=${date}&top_n=10`);
     if (data.error) { tbody.innerHTML = `<tr><td colspan="7" style="color:var(--critical)">${data.error}</td></tr>`; return; }
     document.getElementById('vHitRate').textContent = data.hit_rate + '%';
-    document.getElementById('vHitCount').textContent = `命中 ${data.hit_count}/${data.top_n}`;
+    document.getElementById('vHitCount').textContent = data.pending_count > 0
+      ? `已验 ${data.verified_count}（${data.hit_count}命中）+ ${data.pending_count}待验证`
+      : `命中 ${data.hit_count}/${data.top_n}`;
     document.getElementById('vAvgPred').textContent = data.avg_predicted + '%';
     document.getElementById('vAvgAct').textContent = data.avg_actual + '%';
     const diff = (data.avg_actual - data.avg_predicted).toFixed(2);
     const diffEl = document.getElementById('vDiff');
     diffEl.textContent = diff + '%';
     diffEl.className = 'card-value small ' + (diff >= 0 ? 'up' : 'down');
-    tbody.innerHTML = data.results.map((r, i) => `
+    tbody.innerHTML = data.results.map((r, i) => {
+      if (r.pending) {
+        return `
+        <tr onclick="searchCode('${r.code}')">
+          <td><span class="rank-badge">${i + 1}</span></td>
+          <td class="code-cell">${r.code}</td>
+          <td class="stock-name">${r.name}</td>
+          <td>${r.close}</td>
+          <td class="${pctClass(r.predicted)}">${fmtPct(r.predicted)}</td>
+          <td><span style="color:var(--text-muted)">待到期</span></td>
+          <td><span class="ai-tag ai-中性">待验证</span></td>
+        </tr>`;
+      }
+      return `
       <tr onclick="searchCode('${r.code}')">
         <td><span class="rank-badge ${i === 0 ? 'top' : ''}">${i + 1}</span></td>
         <td class="code-cell">${r.code}</td>
@@ -530,7 +554,8 @@ async function loadVerify() {
         <td class="${pctClass(r.predicted)}">${fmtPct(r.predicted)}</td>
         <td class="${pctClass(r.actual)}">${fmtPct(r.actual)}</td>
         <td>${r.hit ? '<span class="ai-tag ai-关注">命中</span>' : '<span class="ai-tag ai-回避">未中</span>'}</td>
-      </tr>`).join('');
+      </tr>`;
+    }).join('');
   } catch (e) {
     tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--critical)">验证失败</td></tr>';
   }
