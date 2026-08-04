@@ -582,16 +582,24 @@ async function runFullRefresh() {
   btn.disabled = true;
   st.textContent = '🔄 正在更新数据 + 重新选股（约1-3分钟）...';
   toast('正在更新数据并重新选股，请稍候...');
-  KanbanMusume.say('开始更新数据啦~ 请稍等一下哦！(๑•̀ㅂ•́)و✧');
+  KanbanMusume.say('开始更新数据啦~ (๑•̀ㅂ•́)و✧ 大概要1-2分钟，主人稍等一下哦！');
   try {
     await fetch(API.refreshAi, { method: 'POST' });
     // 清空缓存
     DataCache.clear();
     // 数据更新完 → 重新选股 → 触发AI分析（后端自动串联）
     setTimeout(() => { loadSelect(); st.textContent = '🔄 数据更新中，正在重新选股...'; }, 5000);
-    setTimeout(() => { loadSelect(); st.textContent = '🤖 已更新，正在AI分析新闻...'; KanbanMusume.say('模型重新训练完成！正在分析新闻~'); }, 60000);
+    setTimeout(() => {
+      loadSelect();
+      st.textContent = '🤖 已更新，正在AI分析新闻...';
+      KanbanMusume.say('模型重新训练完成！正在帮主人分析新闻~ (｡･ω･｡)ﾉ゛');
+    }, 60000);
     setTimeout(() => { loadSelect(); st.textContent = '✅ 刷新完成'; }, 120000);
-    setTimeout(() => { loadSelect(); KanbanMusume.say('全部完成啦~ 快来看看今天的推荐吧！(≧▽≦)/'); }, 200000);
+    setTimeout(() => {
+      loadSelect();
+      // 触发数据更新后的智能对话
+      KanbanMusume.onDataUpdate();
+    }, 200000);
   } catch (e) {
     st.textContent = '一键刷新触发失败';
     toast('刷新失败');
@@ -1061,69 +1069,30 @@ function download(name, content) {
   URL.revokeObjectURL(a.href);
 }
 
-/* ===== 看板娘对话管理 ===== */
+/* ===== 看板娘对话管理（简化版 - 调用智能系统）===== */
 const KanbanMusume = {
   say(message) {
-    // stevenjoezhang/live2d-widget 使用 showMessage 方法
-    if (typeof showMessage !== 'undefined') {
-      showMessage(message, 4000, 9);
-    }
-  },
-
-  // 根据数据状态智能提示
-  onDataUpdate(state) {
-    const ic = state.recent_ic || state.rank_ic;
-    if (ic >= 0.08) {
-      this.say('哇！今天信号超强！有很多好机会哦~ ⭐⭐⭐⭐⭐');
-    } else if (ic >= 0.05) {
-      this.say('主人，今天的信号不错呢~ 可以关注一下推荐股票！');
-    } else if (ic < 0.02) {
-      this.say('唔...今天模型信号比较弱，要谨慎操作哦~ (｡•́︿•̀｡)');
-    } else {
-      this.say('数据更新完成啦~ 主人快来看看今天的推荐吧！(≧▽≦)/');
+    if (typeof IntelligentKanban !== 'undefined') {
+      IntelligentKanban.say(message);
     }
   },
 
   onPageSwitch(pageName) {
-    const messages = {
-      dashboard: '欢迎回到总览看板~ 让我看看今天市场怎么样！',
-      select: '智能选股页面！准备好发现好股票了吗？(๑•̀ㅂ•́)و✧',
-      predict: '个股预测功能~ 输入股票代码我帮你分析！',
-      report: '这里是操作建议报告~ 记得要做好止损止盈哦！',
-      verify: '来验证一下模型准不准~ 胜率挺高的呢！'
-    };
-    if (messages[pageName]) {
-      setTimeout(() => this.say(messages[pageName]), 500);
+    if (typeof IntelligentKanban !== 'undefined') {
+      IntelligentKanban.onPageSwitch(pageName);
     }
   },
 
-  onGoodStock(stockName, returnRate) {
-    if (returnRate >= 0.15) {
-      this.say(`${stockName} 的预期收益超过15%了！这可是超强信号呢！⚡⚡⚡⚡⚡`);
-    } else if (returnRate >= 0.10) {
-      this.say(`发现了好股票 ${stockName}！预期收益 ${(returnRate*100).toFixed(2)}%~`);
+  onDataUpdate() {
+    if (typeof IntelligentKanban !== 'undefined') {
+      IntelligentKanban.onDataUpdate();
     }
   },
 
   onWelcome() {
-    const hour = new Date().getHours();
-    let greeting = '';
-    if (hour < 6) {
-      greeting = '这么晚还不睡觉吗？要注意休息哦~ (｡•́︿•̀｡)';
-    } else if (hour < 9) {
-      greeting = '早上好主人~ 新的一天要加油哦！(≧▽≦)/';
-    } else if (hour < 12) {
-      greeting = '上午好~ 市场开盘了呢！';
-    } else if (hour < 15) {
-      greeting = '下午好~ 盘中要保持理性哦！';
-    } else if (hour < 18) {
-      greeting = '收盘啦~ 今天收获如何呢？';
-    } else if (hour < 22) {
-      greeting = '晚上好~ 来复盘一下今天的交易吧！';
-    } else {
-      greeting = '夜深了~ 早点休息，明天继续加油！';
+    if (typeof IntelligentKanban !== 'undefined') {
+      IntelligentKanban.welcome();
     }
-    setTimeout(() => this.say(greeting), 3000);
   }
 };
 
