@@ -1125,8 +1125,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   await renderDashboard();
   // 启动预加载
   Preloader.startAll();
-  // 看板娘欢迎
-  KanbanMusume.onWelcome();
+  // 欢迎消息已在HTML中的window.load事件触发
 });
 
 // 每分钟更新一次数据状态（动态显示市场状态）
