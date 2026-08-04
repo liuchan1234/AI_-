@@ -829,92 +829,128 @@ function renderVerifyDates(data) {
 async function loadTracking() {
   const el = document.getElementById('trackList');
   if (!el) return;
+
+  // 检查缓存
+  const cached = DataCache.get('verify_tracking', 300000); // 缓存5分钟
+  if (cached) {
+    renderTracking(cached);
+    return;
+  }
+
   try {
     const data = await fetchJson(API.verifyTracking);
-    const records = data.records || [];
-    if (records.length === 0) {
-      el.innerHTML = '<div class="predict-note">暂无追踪记录。每天16:05更新时会自动记录Top10预测，10天后自动验证。</div>';
-      return;
-    }
-    el.innerHTML = records.map((rec, ri) => {
-      const verified = rec.verified;
-      const hitCount = rec.stocks.filter(s => s.hit === true).length;
-      const total = rec.stocks.length;
-      const statusBadge = verified
-        ? `<span class="ai-tag ${hitCount/total >= 0.6 ? 'ai-关注' : 'ai-回避'}">命中 ${hitCount}/${total}</span>`
-        : `<span class="ai-tag ai-中性">待验证</span>`;
-      const rows = rec.stocks.map((s, i) => `
-        <tr>
-          <td>${i + 1}</td>
-          <td class="code-cell">${s.code}</td>
-          <td class="stock-name">${s.name}</td>
-          <td>${s.close}</td>
-          <td class="${pctClass(s.predicted)}">${fmtPct(s.predicted)}</td>
-          <td>${s.target}</td>
-          <td>${s.actual !== null && s.actual !== undefined ? `<span class="${pctClass(s.actual)}">${fmtPct(s.actual)}</span>` : '<span style="color:var(--text-muted)">待到期</span>'}</td>
-          <td>${s.hit === true ? '<span class="ai-tag ai-关注">✓</span>' : s.hit === false ? '<span class="ai-tag ai-回避">✗</span>' : '<span style="color:var(--text-muted)">-</span>'}</td>
-        </tr>`).join('');
-      return `
-        <div style="margin-bottom:20px">
-          <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
-            <b>预测日 ${rec.date}</b>
-            <span style="color:var(--text-muted);font-size:12px">到期 ${rec.target_date || '待计算'}</span>
-            ${statusBadge}
-          </div>
-          <table class="data-table" style="font-size:12.5px">
-            <thead><tr><th>#</th><th>代码</th><th>名称</th><th>现价</th><th>预测</th><th>目标价</th><th>实际</th><th>命中</th></tr></thead>
-            <tbody>${rows}</tbody>
-          </table>
-        </div>`;
-    }).join('');
-  } catch (e) {}
+    DataCache.set('verify_tracking', data);
+    renderTracking(data);
+  } catch (e) {
+    el.innerHTML = '<div class="predict-note" style="color:var(--critical)">加载失败</div>';
+  }
+}
+
+function renderTracking(data) {
+  const el = document.getElementById('trackList');
+  const records = data.records || [];
+  if (records.length === 0) {
+    el.innerHTML = '<div class="predict-note">暂无追踪记录。每天16:05更新时会自动记录Top10预测，10天后自动验证。</div>';
+    return;
+  }
+  el.innerHTML = records.map((rec, ri) => {
+    const verified = rec.verified;
+    const hitCount = rec.stocks.filter(s => s.hit === true).length;
+    const total = rec.stocks.length;
+    const statusBadge = verified
+      ? `<span class="ai-tag ${hitCount/total >= 0.6 ? 'ai-关注' : 'ai-回避'}">命中 ${hitCount}/${total}</span>`
+      : `<span class="ai-tag ai-中性">待验证</span>`;
+    const rows = rec.stocks.map((s, i) => `
+      <tr>
+        <td>${i + 1}</td>
+        <td class="code-cell">${s.code}</td>
+        <td class="stock-name">${s.name}</td>
+        <td>${s.close}</td>
+        <td class="${pctClass(s.predicted)}">${fmtPct(s.predicted)}</td>
+        <td>${s.target}</td>
+        <td>${s.actual !== null && s.actual !== undefined ? `<span class="${pctClass(s.actual)}">${fmtPct(s.actual)}</span>` : '<span style="color:var(--text-muted)">待到期</span>'}</td>
+        <td>${s.hit === true ? '<span class="ai-tag ai-关注">✓</span>' : s.hit === false ? '<span class="ai-tag ai-回避">✗</span>' : '<span style="color:var(--text-muted)">-</span>'}</td>
+      </tr>`).join('');
+    return `
+      <div style="margin-bottom:20px">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+          <b>预测日 ${rec.date}</b>
+          <span style="color:var(--text-muted);font-size:12px">到期 ${rec.target_date || '待计算'}</span>
+          ${statusBadge}
+        </div>
+        <table class="data-table" style="font-size:12.5px">
+          <thead><tr><th>#</th><th>代码</th><th>名称</th><th>现价</th><th>预测</th><th>目标价</th><th>实际</th><th>命中</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`;
+  }).join('');
 }
 
 async function loadVerify() {
   const date = document.getElementById('vDate').value;
   if (!date) return;
+
+  // 检查缓存
+  const cacheKey = `verify_backtest_${date}`;
+  const cached = DataCache.get(cacheKey, 600000); // 缓存10分钟
+  if (cached) {
+    renderVerifyResults(cached);
+    return;
+  }
+
   const tbody = document.querySelector('#verifyTable tbody');
   tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted)">验证中（需要计算因子，请稍候）...</td></tr>';
   try {
     const data = await fetchJson(`${API.verifyBacktest}?date=${date}&top_n=10`);
-    if (data.error) { tbody.innerHTML = `<tr><td colspan="7" style="color:var(--critical)">${data.error}</td></tr>`; return; }
-    document.getElementById('vHitRate').textContent = data.hit_rate + '%';
-    document.getElementById('vHitCount').textContent = data.pending_count > 0
-      ? `已验 ${data.verified_count}（${data.hit_count}命中）+ ${data.pending_count}待验证`
-      : `命中 ${data.hit_count}/${data.top_n}`;
-    document.getElementById('vAvgPred').textContent = data.avg_predicted + '%';
-    document.getElementById('vAvgAct').textContent = data.avg_actual + '%';
-    const diff = (data.avg_actual - data.avg_predicted).toFixed(2);
-    const diffEl = document.getElementById('vDiff');
-    diffEl.textContent = diff + '%';
-    diffEl.className = 'card-value small ' + (diff >= 0 ? 'up' : 'down');
-    tbody.innerHTML = data.results.map((r, i) => {
-      if (r.pending) {
-        return `
-        <tr onclick="searchCode('${r.code}')">
-          <td><span class="rank-badge">${i + 1}</span></td>
-          <td class="code-cell">${r.code}</td>
-          <td class="stock-name">${r.name}</td>
-          <td>${r.close}</td>
-          <td class="${pctClass(r.predicted)}">${fmtPct(r.predicted)}</td>
-          <td><span style="color:var(--text-muted)">待到期</span></td>
-          <td><span class="ai-tag ai-中性">待验证</span></td>
-        </tr>`;
-      }
+    DataCache.set(cacheKey, data); // 保存到缓存
+    renderVerifyResults(data);
+  } catch (e) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--critical)">验证失败</td></tr>';
+  }
+}
+
+function renderVerifyResults(data) {
+  const tbody = document.querySelector('#verifyTable tbody');
+  if (data.error) {
+    tbody.innerHTML = `<tr><td colspan="7" style="color:var(--critical)">${data.error}</td></tr>`;
+    return;
+  }
+
+  document.getElementById('vHitRate').textContent = data.hit_rate + '%';
+  document.getElementById('vHitCount').textContent = data.pending_count > 0
+    ? `已验 ${data.verified_count}（${data.hit_count}命中）+ ${data.pending_count}待验证`
+    : `命中 ${data.hit_count}/${data.top_n}`;
+  document.getElementById('vAvgPred').textContent = data.avg_predicted + '%';
+  document.getElementById('vAvgAct').textContent = data.avg_actual + '%';
+  const diff = (data.avg_actual - data.avg_predicted).toFixed(2);
+  const diffEl = document.getElementById('vDiff');
+  diffEl.textContent = diff + '%';
+  diffEl.className = 'card-value small ' + (diff >= 0 ? 'up' : 'down');
+
+  tbody.innerHTML = data.results.map((r, i) => {
+    if (r.pending) {
       return `
       <tr onclick="searchCode('${r.code}')">
-        <td><span class="rank-badge ${i === 0 ? 'top' : ''}">${i + 1}</span></td>
+        <td><span class="rank-badge">${i + 1}</span></td>
         <td class="code-cell">${r.code}</td>
         <td class="stock-name">${r.name}</td>
         <td>${r.close}</td>
         <td class="${pctClass(r.predicted)}">${fmtPct(r.predicted)}</td>
-        <td class="${pctClass(r.actual)}">${fmtPct(r.actual)}</td>
-        <td>${r.hit ? '<span class="ai-tag ai-关注">命中</span>' : '<span class="ai-tag ai-回避">未中</span>'}</td>
+        <td><span style="color:var(--text-muted)">待到期</span></td>
+        <td><span class="ai-tag ai-中性">待验证</span></td>
       </tr>`;
-    }).join('');
-  } catch (e) {
-    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--critical)">验证失败</td></tr>';
-  }
+    }
+    return `
+    <tr onclick="searchCode('${r.code}')">
+      <td><span class="rank-badge ${i === 0 ? 'top' : ''}">${i + 1}</span></td>
+      <td class="code-cell">${r.code}</td>
+      <td class="stock-name">${r.name}</td>
+      <td>${r.close}</td>
+      <td class="${pctClass(r.predicted)}">${fmtPct(r.predicted)}</td>
+      <td class="${pctClass(r.actual)}">${fmtPct(r.actual)}</td>
+      <td>${r.hit ? '<span class="ai-tag ai-关注">命中</span>' : '<span class="ai-tag ai-回避">未中</span>'}</td>
+    </tr>`;
+  }).join('');
 }
 
 /* ===== 个股回测 ===== */
