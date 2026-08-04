@@ -257,6 +257,12 @@ body {
   background-repeat: no-repeat; background-position: right 12px center;
   padding-right: 32px;
 }
+/* 日期选择器保留原生外观 */
+input[type="date"].filter-select {
+  appearance: auto;
+  background-image: none;
+  padding-right: 14px;
+}
 .filter-select:focus { outline: none; border-color: var(--accent); }
 .filter-check { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 13px; }
 .filter-check input { accent-color: var(--accent); }
