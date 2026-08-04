@@ -221,7 +221,11 @@ def analyze_stock_news(code, name, news_list):
             result2 = call_deepseek(prompt, max_tokens=400)
             data = _parse_ai_json(result2)
         if data is None:
-            raise ValueError('AI返回无法解析')
+            # 两次解析都失败，返回中性（优雅降级，不中断流程）
+            _flog(f"[AI] {code} 两次解析都失败，返回中性")
+            return {'verdict': '中性', 'confidence': 50,
+                    'reason': 'AI返回格式异常，无法解析',
+                    'detail': ''}
         # 规范 verdict
         v = data.get('verdict', '中性')
         if '回避' in v:

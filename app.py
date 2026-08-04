@@ -121,10 +121,10 @@ def compute_factors(df, index_df):
         if col in df.columns:
             df[col] = df[col].fillna(0)
 
-    # 超额收益
+    # 超额收益（必须按股票分组计算，避免不同股票数据混合）
     df['excess_ret_1'] = df['pctChg'] - df['idx_daily_ret']
-    df['excess_ret_5'] = df['excess_ret_1'].rolling(5).sum()
-    df['excess_ret_20'] = df['excess_ret_1'].rolling(20).sum()
+    df['excess_ret_5'] = df.groupby('code')['excess_ret_1'].transform(lambda x: x.rolling(5).sum())
+    df['excess_ret_20'] = df.groupby('code')['excess_ret_1'].transform(lambda x: x.rolling(20).sum())
 
     # --- 技术因子（按股票） ---
     all_stocks = []
@@ -156,10 +156,12 @@ def compute_factors(df, index_df):
         s['ma_ratio_5'] = s['close'] / s['ma_5'] - 1
         s['ma_ratio_20'] = s['close'] / s['ma_20'] - 1
         s['ma_ratio_60'] = s['close'] / s['ma_60'] - 1
-        # beta
-        cov = s['pctChg'].rolling(60).cov(s['idx_daily_ret'])
-        var = s['idx_daily_ret'].rolling(60).var()
-        s['beta_60'] = cov / var
+        # beta（先填充NaN，避免协方差计算失败）
+        pct_filled = s['pctChg'].fillna(0)
+        idx_filled = s['idx_daily_ret'].fillna(0)
+        cov = pct_filled.rolling(60).cov(idx_filled)
+        var = idx_filled.rolling(60).var()
+        s['beta_60'] = cov / (var + 1e-9)  # 避免除零
         all_stocks.append(s)
 
     df = pd.concat(all_stocks, ignore_index=True)
@@ -167,9 +169,16 @@ def compute_factors(df, index_df):
     # --- 行业因子（需 industry 列） ---
     if 'industry' in df.columns:
         df['industry'] = df['industry'].fillna('未知')
+        # 当日行业平均收益（按日期+行业聚合）
         df['industry_ret_today'] = df.groupby(['date', 'industry'])['pctChg'].transform('mean')
-        df['industry_mom_5'] = df.groupby('industry')['close'].transform(lambda x: x.pct_change(5))
-        df['industry_mom_20'] = df.groupby('industry')['close'].transform(lambda x: x.pct_change(20))
+
+        # 行业动量：先计算每只股票的动量，再按日期+行业聚合平均
+        df['_stock_mom_5'] = df.groupby('code')['close'].transform(lambda x: x.pct_change(5))
+        df['_stock_mom_20'] = df.groupby('code')['close'].transform(lambda x: x.pct_change(20))
+        df['industry_mom_5'] = df.groupby(['date', 'industry'])['_stock_mom_5'].transform('mean')
+        df['industry_mom_20'] = df.groupby(['date', 'industry'])['_stock_mom_20'].transform('mean')
+        df = df.drop(columns=['_stock_mom_5', '_stock_mom_20'])
+
         df['stock_vs_industry'] = df['pctChg'] - df['industry_ret_today']
         df['stock_vs_industry_5'] = df.groupby('code')['stock_vs_industry'].transform(
             lambda x: x.rolling(5).sum()
@@ -604,19 +613,32 @@ def refresh_all():
         os.makedirs(MODEL_DIR, exist_ok=True)
         with open(MODEL_FILE, 'wb') as f:
             pickle.dump(model, f)
-        latest.to_csv(os.path.join(DATA_DIR, 'latest_prediction.csv'), index=False, encoding='utf-8-sig')
+
+        # 原子性写入预测结果：先写临时文件，再rename
+        pred_file = os.path.join(DATA_DIR, 'latest_prediction.csv')
+        temp_file = pred_file + '.tmp'
+        latest.to_csv(temp_file, index=False, encoding='utf-8-sig')
+        if os.path.exists(pred_file):
+            os.remove(pred_file)
+        os.rename(temp_file, pred_file)
 
         # 保存预测追踪快照（Top10，供10天后验证）
         _save_prediction_snapshot(latest, latest_date)
 
-        _state['raw_df'] = raw
-        _state['index_df'] = index_df
-        _state['model'] = model
-        _state['last_prediction'] = latest
-        _state['last_update'] = datetime.datetime.now()
-        _state['rank_ic'] = rank_ic
-        _state['recent_ic'] = recent_ic
-        _state['factor_ranges'] = factor_ranges
+        # 原子性更新全局状态：使用新字典，一次性替换
+        new_state = {
+            'raw_df': raw,
+            'index_df': index_df,
+            'model': model,
+            'last_prediction': latest,
+            'last_update': datetime.datetime.now(),
+            'rank_ic': rank_ic,
+            'recent_ic': recent_ic,
+            'factor_ranges': factor_ranges,
+            'ai_results': _state.get('ai_results'),  # 保留AI结果
+            'ai_status': _state.get('ai_status', '未分析'),
+        }
+        _state.update(new_state)
 
         # 缓存到文件（便于下次启动恢复）
         try:
@@ -638,16 +660,15 @@ def refresh_all():
 
 
 _refresh_lock = threading.Lock()
-_refresh_started = False
 
 
 def _start_background_refresh():
     """后台线程执行refresh_all，不阻塞请求。防止重复启动。"""
-    global _refresh_started
-    with _refresh_lock:
-        if _refresh_started:
-            return
-        _refresh_started = True
+    # 用锁保护整个检查-启动过程，确保线程安全
+    acquired = _refresh_lock.acquire(blocking=False)
+    if not acquired:
+        # 已有线程在刷新，直接返回
+        return
 
     def worker():
         try:
@@ -656,9 +677,7 @@ def _start_background_refresh():
         except Exception as e:
             _flog(f"[后台] 数据刷新异常: {e}")
         finally:
-            global _refresh_started
-            with _refresh_lock:
-                _refresh_started = False
+            _refresh_lock.release()
 
     t = threading.Thread(target=worker, daemon=True)
     t.start()
@@ -944,8 +963,13 @@ def _save_prediction_snapshot(latest, latest_date):
         # 只保留最近60条
         history = history[-60:]
 
-        with open(track_file, 'w', encoding='utf-8') as f:
+        # 原子性写入：先写临时文件，再rename
+        temp_file = track_file + '.tmp'
+        with open(temp_file, 'w', encoding='utf-8') as f:
             json.dump(history, f, ensure_ascii=False, indent=1)
+        if os.path.exists(track_file):
+            os.remove(track_file)
+        os.rename(temp_file, track_file)
     except Exception as e:
         print(f"[追踪] 保存快照失败: {e}")
 
@@ -981,8 +1005,13 @@ def _verify_snapshots():
             changed = True
 
         if changed:
-            with open(TRACK_FILE, 'w', encoding='utf-8') as f:
+            # 原子性写入：先写临时文件，再rename
+            temp_file = TRACK_FILE + '.tmp'
+            with open(temp_file, 'w', encoding='utf-8') as f:
                 json.dump(history, f, ensure_ascii=False, indent=1)
+            if os.path.exists(TRACK_FILE):
+                os.remove(TRACK_FILE)
+            os.rename(temp_file, TRACK_FILE)
     except Exception as e:
         print(f"[追踪] 验证快照失败: {e}")
 
@@ -1019,19 +1048,24 @@ def _future_return(code, date, days=10):
 def _resolve_valid_date(features, target, max_back=10):
     """
     解析有效的回测日期：若目标日无数据，向前回溯到最近有完整因子的交易日
+    改进：按交易日回溯，而非自然日
     """
     all_dates = sorted(features['date'].unique())
-    for i in range(max_back + 1):
-        d = target - pd.Timedelta(days=i)
-        if d in all_dates:
-            day = features[features['date'] == d]
-            if len(day.dropna(subset=BACKTEST_FACTORS)) >= 5:
-                return d
-    # 兜底：取最近的交易日
-    before = [x for x in all_dates if x <= target]
-    if before:
-        return before[-1]
-    return None
+
+    # 找到目标日期或之前最近的交易日作为起点
+    before = [d for d in all_dates if d <= target]
+    if not before:
+        return None
+
+    # 从起点开始，向前查找最多 max_back 个交易日
+    for i in range(min(max_back + 1, len(before))):
+        d = before[-(i + 1)]  # 从最近的交易日向前查找
+        day = features[features['date'] == d]
+        if len(day.dropna(subset=BACKTEST_FACTORS)) >= 5:
+            return d
+
+    # 兜底：返回最近的交易日（即使因子不全）
+    return before[-1]
 
 
 @app.route('/api/verify/backtest')
@@ -1475,12 +1509,17 @@ def _ai_analyze_top(top_n=10):
             results = ai_news.analyze_top_stocks(stock_list)
             _state['ai_results'] = results
             _state['ai_status'] = '已完成'
-            # 持久化到磁盘（卷），重启不丢
+            # 持久化到磁盘（卷），重启不丢 - 原子性写入
             try:
-                with open(os.path.join(DATA_DIR, 'ai_results.json'), 'w', encoding='utf-8') as f:
+                ai_file = os.path.join(DATA_DIR, 'ai_results.json')
+                temp_file = ai_file + '.tmp'
+                with open(temp_file, 'w', encoding='utf-8') as f:
                     json.dump({'results': results, 'status': '已完成'}, f, ensure_ascii=False)
-            except Exception:
-                pass
+                if os.path.exists(ai_file):
+                    os.remove(ai_file)
+                os.rename(temp_file, ai_file)
+            except Exception as e:
+                _flog(f"[AI] 保存结果失败: {e}")
             _flog(f"[AI] Top{top_n}新闻分析完成")
         except Exception as e:
             _state['ai_status'] = f'分析失败: {e}'
