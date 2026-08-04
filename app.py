@@ -1025,7 +1025,7 @@ def make_data_ready():
 # ============ 每日自动更新（定时器） ============
 def start_scheduler():
     """启动每日自动更新调度器
-    每天 18:30 更新数据（A股收盘后）
+    每天 16:05 更新数据（A股15:00收盘后，数据源结算完成）
     若部署到 Railway，也可改用 Railway 自带 cron
     """
     try:
@@ -1034,7 +1034,7 @@ def start_scheduler():
 
         sched = BackgroundScheduler()
 
-        # 每个交易日 18:30 自动更新数据 + 训练 + 预测
+        # 每个交易日 16:05 自动更新数据 + 训练 + 预测
         def _daily_job():
             refresh_all()
             # 更新完成后，自动触发 AI 新闻分析
@@ -1044,7 +1044,7 @@ def start_scheduler():
 
         sched.add_job(
             _daily_job,
-            CronTrigger(day_of_week='mon-fri', hour=18, minute=30),
+            CronTrigger(day_of_week='mon-fri', hour=16, minute=5),
             id='daily_refresh',
             replace_existing=True,
             max_instances=1
@@ -1060,7 +1060,7 @@ def start_scheduler():
             max_instances=1
         )
         sched.start()
-        print("[定时器] 已启动：每天18:30自动更新数据 + AI新闻分析")
+        print("[定时器] 已启动：每天16:05自动更新数据 + AI新闻分析")
         return sched
     except Exception as e:
         print(f"[定时器] 启动失败（可忽略，不影响手动更新）: {e}")
