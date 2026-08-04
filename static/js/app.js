@@ -703,6 +703,13 @@ async function loadPredict() {
     renderPriceLadder(d);
     renderKline(d.code);
     el.style.display = 'block';
+
+    // 看板娘评论个股
+    KanbanMusume.onStockFeature({
+      name: d.name,
+      code: d.code,
+      predicted_return: d.predicted_return
+    });
   } catch (e) {
     toast('未找到该股票，请检查代码或名称');
   }
@@ -1086,6 +1093,12 @@ const KanbanMusume = {
   onDataUpdate() {
     if (typeof IntelligentKanban !== 'undefined') {
       IntelligentKanban.onDataUpdate();
+    }
+  },
+
+  onStockFeature(stock) {
+    if (typeof IntelligentKanban !== 'undefined') {
+      IntelligentKanban.onStockFeature(stock);
     }
   },
 

@@ -16,13 +16,16 @@ const IntelligentKanban = {
     const now = Date.now();
     // 相同消息不重复
     if (message === this.lastMessage) return;
-    // 普通消息需要冷却5秒
-    if (!priority && now - this.lastSpeakTime < 5000) return;
+    // 普通消息需要冷却3秒（降低冷却时间）
+    if (!priority && now - this.lastSpeakTime < 3000) return;
 
     if (typeof showMessage !== 'undefined') {
       showMessage(message, 5000, 9);
       this.lastMessage = message;
       this.lastSpeakTime = now;
+      console.log('🎀 看板娘说:', message);
+    } else {
+      console.warn('⚠️ showMessage未定义，无法显示对话');
     }
   },
 
@@ -386,7 +389,7 @@ const IntelligentKanban = {
     setTimeout(() => {
       const ctx = this.getContext();
       const msg = this.getPageSwitchMessage(ctx, pageName);
-      this.say(msg);
+      this.say(msg, true); // 设置为优先消息，忽略冷却
     }, 500);
   },
 
@@ -402,7 +405,7 @@ const IntelligentKanban = {
   // 对外接口：股票特征
   onStockFeature(stock) {
     const msg = this.getStockFeatureMessage(stock);
-    if (msg) this.say(msg);
+    if (msg) this.say(msg, true); // 优先消息
   },
 
   // 对外接口：闲聊（定时触发）
