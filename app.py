@@ -908,6 +908,24 @@ def _future_return(code, date, days=10):
     return None
 
 
+def _resolve_valid_date(features, target, max_back=10):
+    """
+    解析有效的回测日期：若目标日无数据，向前回溯到最近有完整因子的交易日
+    """
+    all_dates = sorted(features['date'].unique())
+    for i in range(max_back + 1):
+        d = target - pd.Timedelta(days=i)
+        if d in all_dates:
+            day = features[features['date'] == d]
+            if len(day.dropna(subset=ALL_FACTORS)) >= 5:
+                return d
+    # 兜底：取最近的交易日
+    before = [x for x in all_dates if x <= target]
+    if before:
+        return before[-1]
+    return None
+
+
 @app.route('/api/verify/backtest')
 def api_verify_backtest():
     """
@@ -939,25 +957,21 @@ def api_verify_backtest():
         idx_cut = idx[idx['date'] <= target]
 
         if len(raw_cut) == 0:
-            return jsonify({'error': '该日期无数据'}), 404
+            return jsonify({'error': '该日期无数据，请选择更早的日期'}), 404
 
         # 计算因子（用历史数据，无未来信息）
         features = compute_factors(raw_cut, idx_cut)
-        day = features[features['date'] == target].copy()
-        if len(day) == 0:
-            # 如果目标日不是交易日，取之前最近一天
-            dates = features['date'].unique()
-            dates = sorted(dates)
-            before = [d for d in dates if d <= target]
-            if before:
-                target = before[-1]
-                day = features[features['date'] == target].copy()
-            else:
-                return jsonify({'error': '该日期无数据'}), 404
 
+        # 解析目标日期：若目标日无因子数据，向前回溯最近的有数据交易日（最多10天）
+        target = _resolve_valid_date(features, target)
+        if target is None:
+            return jsonify({'error': '该日期附近无有效数据'}), 404
+
+        day = features[features['date'] == target].copy()
+        # 尝试逐步放宽（若因子不足，可能某些股票缺历史）
         day = day.dropna(subset=ALL_FACTORS)
-        if len(day) == 0:
-            return jsonify({'error': '该日期因子不足'}), 404
+        if len(day) < 5:
+            return jsonify({'error': f'{str(target.date())} 有效数据不足({len(day)}只)'}), 404
 
         # 预测
         X = day[ALL_FACTORS]
