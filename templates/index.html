@@ -347,56 +347,96 @@
 
 <div class="toast" id="toast"></div>
 
-<!-- Live2D看板娘 - 使用最新版本 v1 -->
-<script src="https://fastly.jsdelivr.net/npm/live2d-widgets@1.0.1/dist/autoload.js"></script>
+<!-- Live2D看板娘 - 手动加载方式（更稳定） -->
+<link rel="stylesheet" href="https://fastly.jsdelivr.net/npm/live2d-widget@3.1.4/lib/waifu.min.css">
+<script src="https://fastly.jsdelivr.net/npm/live2d-widget@3.1.4/lib/L2Dwidget.min.js"></script>
 
 <!-- 看板娘智能对话系统（必须在app.js之前加载） -->
-<script src="/static/js/kanban-intelligence.js?v=2.1"></script>
+<script src="/static/js/kanban-intelligence.js?v=2.2"></script>
 
 <!-- 主应用脚本 -->
-<script src="/static/js/app.js?v=2.1"></script>
+<script src="/static/js/app.js?v=2.2"></script>
 
-<!-- 初始化看板娘（确保所有脚本都加载完成） -->
+<!-- 初始化看板娘 -->
 <script>
-  // 等待看板娘完全加载
-  function waitForLive2D() {
-    console.log('=== 看板娘智能系统调试 ===');
-    console.log('屏幕宽度:', screen.width, 'px');
-    console.log('IntelligentKanban类型:', typeof IntelligentKanban);
-    console.log('showMessage函数类型:', typeof showMessage);
-    console.log('当前时间:', new Date().toLocaleString());
+  // 手动初始化Live2D
+  L2Dwidget.init({
+    model: {
+      jsonPath: 'https://unpkg.com/live2d-widget-model-hijiki@1.0.5/assets/hijiki.model.json',
+      scale: 1
+    },
+    display: {
+      position: 'right',
+      width: 150,
+      height: 300,
+      hOffset: 80,
+      vOffset: 0
+    },
+    mobile: {
+      show: false
+    },
+    react: {
+      opacity: 0.9
+    }
+  });
 
-    if (screen.width < 768) {
-      console.warn('⚠️ 屏幕宽度小于768px，看板娘不会显示（这是Live2D的限制）');
-      return;
+  // 定义showMessage函数（因为这个版本没有）
+  window.showMessage = function(text, duration) {
+    console.log('🎀 看板娘说:', text);
+
+    // 创建对话框
+    let tip = document.getElementById('waifu-tips');
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.id = 'waifu-tips';
+      tip.style.cssText = `
+        position: fixed;
+        bottom: 320px;
+        right: 100px;
+        background: rgba(236, 217, 188, 0.95);
+        border: 2px solid var(--primary);
+        border-radius: 15px;
+        padding: 12px 18px;
+        max-width: 280px;
+        color: var(--text-primary);
+        font-size: 14px;
+        line-height: 1.6;
+        box-shadow: var(--shadow);
+        z-index: 998;
+        animation: fadeIn 0.3s;
+      `;
+      document.body.appendChild(tip);
     }
 
-    if (typeof showMessage === 'undefined') {
-      console.log('⏳ showMessage未就绪，1秒后重试...');
-      setTimeout(waitForLive2D, 1000);
-      return;
-    }
+    tip.textContent = text;
+    tip.style.display = 'block';
 
-    console.log('✓ Live2D看板娘已加载');
+    // 自动隐藏
+    setTimeout(() => {
+      tip.style.display = 'none';
+    }, duration || 4000);
+  };
 
-    if (typeof IntelligentKanban !== 'undefined') {
-      console.log('✓ 智能对话系统已加载');
-      const ctx = IntelligentKanban.getContext();
-      console.log('当前上下文:', ctx);
-
-      // 延迟2秒后触发欢迎消息
-      setTimeout(function() {
-        console.log('🎀 触发欢迎消息...');
-        IntelligentKanban.welcome();
-      }, 2000);
-    } else {
-      console.error('✗ IntelligentKanban未加载！');
-    }
-  }
-
-  // 页面加载完成后开始检查
+  // 等待一切加载完成后触发欢迎
   window.addEventListener('load', function() {
-    setTimeout(waitForLive2D, 1000);
+    setTimeout(function() {
+      console.log('=== 看板娘智能系统调试 ===');
+      console.log('L2Dwidget类型:', typeof L2Dwidget);
+      console.log('showMessage类型:', typeof showMessage);
+      console.log('IntelligentKanban类型:', typeof IntelligentKanban);
+
+      if (typeof IntelligentKanban !== 'undefined') {
+        console.log('✓ 智能对话系统已加载');
+        const ctx = IntelligentKanban.getContext();
+        console.log('当前上下文:', ctx);
+
+        // 触发欢迎消息
+        setTimeout(function() {
+          console.log('🎀 触发欢迎消息...');
+          IntelligentKanban.welcome();
+        }, 2000);
+      }
+    }, 1000);
   });
 </script>
 </body>

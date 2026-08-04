@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>页面切换测试</title>
+<style>
+.page { display: none; padding: 20px; }
+.page.active { display: block; animation: fadeIn 0.2s; }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+.nav { margin: 20px; }
+button { margin: 5px; padding: 10px; }
+</style>
+</head>
+<body>
+<div class="nav">
+  <button onclick="switchPage('dashboard')">总览</button>
+  <button onclick="switchPage('select')">选股</button>
+  <button onclick="switchPage('report')">报告</button>
+</div>
+
+<div class="page active" id="page-dashboard">
+  <h1>总览看板</h1>
+  <p>这是首页内容</p>
+</div>
+
+<div class="page" id="page-select">
+  <h1>智能选股</h1>
+  <p>这是选股页面</p>
+</div>
+
+<div class="page" id="page-report">
+  <h1>预测报告</h1>
+  <p>这是报告页面</p>
+</div>
+
+<script>
+function switchPage(name) {
+  console.log('切换到页面:', name);
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  const targetPage = document.getElementById('page-' + name);
+  targetPage.classList.add('active');
+  console.log('页面已切换');
+}
+</script>
+</body>
+</html>
