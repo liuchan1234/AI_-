@@ -438,6 +438,18 @@ select.filter-select:focus {
 
 /* 隐藏关闭按钮，防止误点 */
 #waifu-tool .fa-close,
-#waifu-tool .fa-times {
+#waifu-tool .fa-times,
+#waifu-tool span:last-child {
+  display: none !important;
+}
+
+/* 如果是按钮形式 */
+#waifu-tool button:last-child,
+#waifu-tool a:last-child {
+  display: none !important;
+}
+
+/* 通用：隐藏工具栏最后一个按钮（通常是关闭） */
+#waifu #waifu-tool > *:last-child {
   display: none !important;
 }
