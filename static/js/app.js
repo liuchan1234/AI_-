@@ -184,6 +184,30 @@ async function renderDashboard() {
   idxPctEl.className = 'card-sub ' + pctClass(idxPct);
   document.getElementById('marketState').textContent = document.body.dataset.marketState;
 
+  // 显示最后更新时间
+  const lastUpdate = document.body.dataset.lastUpdate;
+  const updateInfoEl = document.getElementById('updateInfo');
+  if (lastUpdate && updateInfoEl) {
+    const updateTime = new Date(lastUpdate);
+    const now = new Date();
+    const diffMinutes = Math.floor((now - updateTime) / 60000);
+
+    let timeText = '';
+    if (diffMinutes < 1) {
+      timeText = '刚刚更新';
+    } else if (diffMinutes < 60) {
+      timeText = `${diffMinutes}分钟前更新`;
+    } else if (diffMinutes < 1440) {
+      const hours = Math.floor(diffMinutes / 60);
+      timeText = `${hours}小时前更新`;
+    } else {
+      const days = Math.floor(diffMinutes / 1440);
+      timeText = `${days}天前更新`;
+    }
+
+    updateInfoEl.textContent = timeText;
+  }
+
   // IC显示优化：改为"信号强度"
   const icValueEl = document.getElementById('icValue');
   const icLevelEl = document.getElementById('icLevel');
