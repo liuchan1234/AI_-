@@ -775,6 +775,138 @@ def api_charts_sparkline():
     return jsonify(result)
 
 
+# ================================================================
+# 预测验证
+# ================================================================
+def _future_return(code, date, days=10):
+    """计算某股票在date之后的days个交易日的实际收益"""
+    raw = _state['raw_df']
+    stock = raw[raw['code'] == code].copy()
+    stock['date'] = pd.to_datetime(stock['date'])
+    stock = stock.sort_values('date')
+    target = pd.Timestamp(date)
+    after = stock[stock['date'] > target]
+    if len(after) >= days:
+        start = stock[stock['date'] <= target]['close'].iloc[-1]
+        end = after.iloc[days - 1]['close']
+        return (end - start) / start
+    return None
+
+
+@app.route('/api/verify/backtest')
+def api_verify_backtest():
+    """
+    历史回测验证：模拟历史某天用模型选股，看10天后实际收益
+    参数: date=YYYY-MM-DD, top_n=10
+    """
+    if _state['model'] is None or _state['raw_df'] is None:
+        return jsonify({'error': 'no data'}), 500
+
+    date_str = request.args.get('date', '')
+    top_n = int(request.args.get('top_n', 10))
+    if not date_str:
+        return jsonify({'error': '需要date参数'}), 400
+
+    try:
+        target = pd.Timestamp(date_str)
+    except Exception:
+        return jsonify({'error': '日期格式错误'}), 400
+
+    try:
+        # 用截止到目标日期的数据计算因子
+        raw = _state['raw_df'].copy()
+        raw['date'] = pd.to_datetime(raw['date'])
+        idx = _state['index_df'].copy()
+        idx['date'] = pd.to_datetime(idx['date'])
+
+        # 只取目标日期及之前的数据（避免未来函数）
+        raw_cut = raw[raw['date'] <= target]
+        idx_cut = idx[idx['date'] <= target]
+
+        if len(raw_cut) == 0:
+            return jsonify({'error': '该日期无数据'}), 404
+
+        # 计算因子（用历史数据，无未来信息）
+        features = compute_factors(raw_cut, idx_cut)
+        day = features[features['date'] == target].copy()
+        if len(day) == 0:
+            # 如果目标日不是交易日，取之前最近一天
+            dates = features['date'].unique()
+            dates = sorted(dates)
+            before = [d for d in dates if d <= target]
+            if before:
+                target = before[-1]
+                day = features[features['date'] == target].copy()
+            else:
+                return jsonify({'error': '该日期无数据'}), 404
+
+        day = day.dropna(subset=ALL_FACTORS)
+        if len(day) == 0:
+            return jsonify({'error': '该日期因子不足'}), 404
+
+        # 预测
+        X = day[ALL_FACTORS]
+        preds = _state['model'].predict(X)
+        day = day.copy()
+        day['predicted_return'] = preds
+
+        # 排序取TopN
+        day = day.sort_values('predicted_return', ascending=False).head(top_n)
+
+        # 计算实际收益
+        results = []
+        hit = 0
+        for _, r in day.iterrows():
+            actual = _future_return(r['code'], target)
+            if actual is None:
+                continue
+            pred = float(r['predicted_return'])
+            correct = bool((pred > 0) == (actual > 0))  # 方向一致即命中
+            if correct:
+                hit += 1
+            results.append({
+                'code': str(r['code']),
+                'name': str(r['name']),
+                'close': round(float(r['close']), 2),
+                'predicted': round(pred * 100, 2),
+                'actual': round(actual * 100, 2),
+                'hit': correct,
+            })
+
+        total = len(results)
+        hit_rate = round(hit / total * 100, 1) if total > 0 else 0
+        avg_pred = round(sum(r['predicted'] for r in results) / total, 2) if total > 0 else 0
+        avg_actual = round(sum(r['actual'] for r in results) / total, 2) if total > 0 else 0
+
+        return jsonify({
+            'date': str(target.date()),
+            'top_n': total,
+            'hit_rate': hit_rate,
+            'hit_count': hit,
+            'avg_predicted': avg_pred,
+            'avg_actual': avg_actual,
+            'results': results,
+        })
+    except Exception as e:
+        print(f"[ERROR] 回测验证失败: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/api/verify/available_dates')
+def api_verify_available_dates():
+    """返回可用于回测的历史日期（最近100个交易日）"""
+    if _state['raw_df'] is None:
+        return jsonify({'dates': []})
+    raw = _state['raw_df']
+    raw['date'] = pd.to_datetime(raw['date'])
+    dates = sorted(raw['date'].unique())
+    # 只返回有足够未来数据的日期（至少10个交易日后有数据）
+    last = dates[-1]
+    cutoff = last - pd.Timedelta(days=30)  # 粗略，取最后约20个交易日
+    valid = [d.strftime('%Y-%m-%d') for d in dates if d <= cutoff]
+    return jsonify({'dates': valid[-100:]})
+
+
 # 全局各页面共享的 data
 def get_summary():
     """首页看板数据"""

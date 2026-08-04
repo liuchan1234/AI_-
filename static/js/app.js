@@ -13,7 +13,9 @@ const API = {
   indexTrend: '/api/charts/index_trend',
   icTrend: '/api/charts/ic_trend',
   kline: '/api/charts/kline',
-  sparkline: '/api/charts/sparkline'
+  sparkline: '/api/charts/sparkline',
+  verifyBacktest: '/api/verify/backtest',
+  verifyDates: '/api/verify/available_dates'
 };
 let ALL_CODES = []; // 供预测搜索提示
 
@@ -48,6 +50,7 @@ function switchPage(name) {
   document.getElementById('page-' + name).classList.add('active');
   if (name === 'select') loadSelect();
   if (name === 'report') loadReport();
+  if (name === 'verify') initVerify();
 }
 
 /* ===== 首页看板 ===== */
@@ -433,6 +436,51 @@ async function loadReport() {
       </tr>`).join('');
   } catch (e) {
     tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--danger)">加载失败</td></tr>';
+  }
+}
+
+/* ===== 预测验证 ===== */
+let verifyLoaded = false;
+async function initVerify() {
+  if (!verifyLoaded) {
+    try {
+      const data = await fetchJson(API.verifyDates);
+      const sel = document.getElementById('vDate');
+      sel.innerHTML = data.dates.map(d => `<option value="${d}">${d}</option>`).join('');
+      if (data.dates.length) loadVerify();
+      verifyLoaded = true;
+    } catch (e) {}
+  }
+}
+
+async function loadVerify() {
+  const date = document.getElementById('vDate').value;
+  if (!date) return;
+  const tbody = document.querySelector('#verifyTable tbody');
+  tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted)">验证中（需要计算因子，请稍候）...</td></tr>';
+  try {
+    const data = await fetchJson(`${API.verifyBacktest}?date=${date}&top_n=10`);
+    if (data.error) { tbody.innerHTML = `<tr><td colspan="7" style="color:var(--critical)">${data.error}</td></tr>`; return; }
+    document.getElementById('vHitRate').textContent = data.hit_rate + '%';
+    document.getElementById('vHitCount').textContent = `命中 ${data.hit_count}/${data.top_n}`;
+    document.getElementById('vAvgPred').textContent = data.avg_predicted + '%';
+    document.getElementById('vAvgAct').textContent = data.avg_actual + '%';
+    const diff = (data.avg_actual - data.avg_predicted).toFixed(2);
+    const diffEl = document.getElementById('vDiff');
+    diffEl.textContent = diff + '%';
+    diffEl.className = 'card-value small ' + (diff >= 0 ? 'up' : 'down');
+    tbody.innerHTML = data.results.map((r, i) => `
+      <tr onclick="searchCode('${r.code}')">
+        <td><span class="rank-badge ${i === 0 ? 'top' : ''}">${i + 1}</span></td>
+        <td class="code-cell">${r.code}</td>
+        <td class="stock-name">${r.name}</td>
+        <td>${r.close}</td>
+        <td class="${pctClass(r.predicted)}">${fmtPct(r.predicted)}</td>
+        <td class="${pctClass(r.actual)}">${fmtPct(r.actual)}</td>
+        <td>${r.hit ? '<span class="ai-tag ai-关注">命中</span>' : '<span class="ai-tag ai-回避">未中</span>'}</td>
+      </tr>`).join('');
+  } catch (e) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--critical)">验证失败</td></tr>';
   }
 }
 
