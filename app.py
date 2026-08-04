@@ -1754,12 +1754,12 @@ def api_kanban_smart_comment():
         # 个股预测评论
         code = context.get('code', '')
         name = context.get('name', '')
-        predicted_return = context.get('predicted_return', 0)
+        predicted_return = context.get('predicted_return', 0)  # 已经是百分比数值（如8.01）
 
         prompt = f'''你是一个可爱的量化交易助手看板娘，性格活泼、关心用户、专业但不失可爱。
 
 用户刚查询了股票：{name}（{code}）
-模型预测10天收益：{predicted_return:.2%}
+模型预测10天收益：{predicted_return:.2f}%
 
 请用1句话评论这个预测结果（30-50字），要求：
 1. 符合看板娘人设（可爱但专业）
