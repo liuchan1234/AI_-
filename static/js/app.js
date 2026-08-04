@@ -448,6 +448,12 @@ async function initVerify() {
       const data = await fetchJson(API.verifyDates);
       const sel = document.getElementById('vDate');
       sel.innerHTML = data.dates.map(d => `<option value="${d}">${d}</option>`).join('');
+      // 显示数据状态
+      const info = document.getElementById('verifyInfo');
+      if (data.latest_data && data.today) {
+        const stale = data.latest_data < data.today ? ' ⚠️数据未更新到今日' : '';
+        info.textContent = `数据最新: ${data.latest_data} | 今日: ${data.today}${stale} | 可选${data.available_count}个日期`;
+      }
       if (data.dates.length) loadVerify();
       verifyLoaded = true;
     } catch (e) {}

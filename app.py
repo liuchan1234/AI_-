@@ -1115,15 +1115,24 @@ def api_verify_available_dates():
     raw = _state['raw_df']
     raw['date'] = pd.to_datetime(raw['date'])
     dates = sorted(raw['date'].unique())
-    # 只返回有足够未来数据的日期（至少10个交易日后有数据）
-    # 用真实交易日判断：从末尾往前数第10个交易日之后都可选
+
+    # 用交易日历表：每个日期标记其"之后的交易日数"
+    # 可回测 = 该日之后至少有10个交易日（能算10天收益）
+    n_days = len(dates)
     valid = []
-    # 计算每只股票平均有多少个交易日后可用（取最稳的：数据最后一天往前推10个交易日）
-    if len(dates) > 10:
-        # 最后一个有"10天未来数据"的日期 = 倒数第11个交易日
-        cutoff_date = dates[-11]
-        valid = [d.strftime('%Y-%m-%d') for d in dates if d <= cutoff_date]
-    return jsonify({'dates': valid[-100:]})
+    for i, d in enumerate(dates):
+        days_after = n_days - 1 - i  # 该日之后的交易日数
+        if days_after >= 10:
+            valid.append(d.strftime('%Y-%m-%d'))
+
+    # 同时返回每个日期的"可用状态"（前端可显示）
+    return jsonify({
+        'dates': valid[-100:],
+        'latest_data': str(dates[-1].date()),
+        'today': str(pd.Timestamp.now().date()),
+        'total_trading_days': n_days,
+        'available_count': len(valid),
+    })
 
 
 # 全局各页面共享的 data
