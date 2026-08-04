@@ -850,6 +850,56 @@ def health():
     return jsonify({'status': 'ok', 'ready': _state['model'] is not None})
 
 
+@app.route('/api/data_status')
+def api_data_status():
+    """返回数据状态和下次更新时间"""
+    if _state['last_prediction'] is None:
+        return jsonify({'error': 'no data'}), 500
+
+    latest = _state['last_prediction']
+    latest_date = pd.to_datetime(latest['date'].iloc[0])
+    now = datetime.datetime.now()
+
+    # 判断市场状态
+    weekday = now.weekday()  # 0=Monday, 6=Sunday
+    hour = now.hour
+
+    if weekday >= 5:  # 周末
+        market_state = 'closed_weekend'
+        next_update = '下周一 16:05'
+        status_text = '休市中'
+        status_class = 'info'
+    elif hour < 9 or (hour == 9 and now.minute < 30):
+        market_state = 'pre_market'
+        next_update = '今日 16:05'
+        status_text = '开盘前'
+        status_class = 'info'
+    elif hour < 15:
+        market_state = 'trading'
+        next_update = '今日 16:05'
+        status_text = '交易中'
+        status_class = 'warning'
+    else:
+        market_state = 'post_market'
+        next_update = '明日 16:05'
+        status_text = '已收盘'
+        status_class = 'success'
+
+    data_lag = (now.date() - latest_date.date()).days
+    is_fresh = data_lag <= 1
+
+    return jsonify({
+        'latest_date': latest_date.strftime('%Y-%m-%d'),
+        'data_lag_days': data_lag,
+        'market_state': market_state,
+        'status_text': status_text,
+        'status_class': status_class,
+        'next_update': next_update,
+        'is_fresh': is_fresh,
+        'current_time': now.strftime('%H:%M')
+    })
+
+
 @app.route('/api/charts/index_trend')
 def api_charts_index_trend():
     """首页：沪深300近期走势（近120个交易日）"""

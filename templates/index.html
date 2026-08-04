@@ -54,6 +54,12 @@
         <div class="header-date" id="dashDate"></div>
       </header>
 
+      <!-- 数据状态横幅 -->
+      <div class="data-status-banner" id="dataStatusBanner">
+        <span class="status-icon">⏰</span>
+        <span class="status-text">数据加载中...</span>
+      </div>
+
       <!-- 顶部指标卡 -->
       <div class="cards">
         <div class="card" id="cardIndex">
@@ -93,16 +99,22 @@
       <!-- 今日Top5 -->
       <div class="panel">
         <div class="panel-header">
-          <h2>今日 Top 5 信号</h2>
-          <span class="tag-warning">⚠️ 预测的是未来10个交易日累计收益</span>
+          <h2>📍 今日推荐信号 (Top 5)</h2>
+          <span class="tag-warning">💡 建议明日开盘关注 · 预测周期10个交易日</span>
           <button class="btn-link" onclick="switchPage('select')">查看全部 →</button>
         </div>
         <table class="data-table" id="dashTop5">
           <thead>
-            <tr><th>排名</th><th>代码</th><th>名称</th><th>现价</th><th>预测收益</th></tr>
+            <tr><th>排名</th><th>代码</th><th>名称</th><th>现价</th><th>预期收益</th><th>信号强度</th></tr>
           </thead>
           <tbody></tbody>
         </table>
+        <div class="predict-note" style="margin-top:12px">
+          <b>💡 使用建议</b>:
+          建议在明日开盘后观察走势，回调2-3%可考虑买入 ·
+          单票仓位≤10% ·
+          建议止损-5% / 止盈+8%
+        </div>
       </div>
     </section>
 
@@ -133,7 +145,7 @@
 
       <div class="panel">
         <div class="panel-header"><h2>选股结果</h2>
-          <span class="tag-warning">⚠️ 预测收益 = 未来10个交易日累计</span>
+          <span class="tag-warning">💡 预测周期10个交易日 · 建议明日开盘关注</span>
           <div class="header-actions">
             <button class="btn-ghost" onclick="runAiAnalyze()" id="btnAiAnalyze">🤖 AI新闻分析</button>
             <button class="btn-primary" onclick="runFullRefresh()" id="btnFullRefresh">🔄 更新数据+重新选股</button>
@@ -141,7 +153,7 @@
         </div>
         <table class="data-table" id="selectTable">
           <thead>
-            <tr><th>排名</th><th>代码</th><th>名称</th><th>行业</th><th>现价</th><th>预测收益</th><th>置信度</th><th>近20日趋势</th><th>AI风险</th><th></th></tr>
+            <tr><th>排名</th><th>代码</th><th>名称</th><th>行业</th><th>现价</th><th>预期收益 · 信号强度</th><th>置信度</th><th>近20日趋势</th><th>AI风险</th><th></th></tr>
           </thead>
           <tbody></tbody>
         </table>
@@ -198,7 +210,8 @@
           <div class="metric"><div class="m-label">止损价</div><div class="m-value down" id="pStop">--</div></div>
           <div class="metric"><div class="m-label">止盈价</div><div class="m-value up" id="pTake">--</div></div>
         </div>
-        <div class="predict-note">📌 以上价格是 <b>未来10个交易日</b> 可能到达的点位，不是当天涨跌。中间每日路径无法预测。</div>
+        <div class="predict-note">📌 以上价格是 <b>未来5-10个交易日</b> 可能到达的目标位。
+        <br>💡 <b>操作建议</b>: 建议明日开盘观察，回调2-3%可考虑买入 · 止损-5% / 止盈+8% · 不建议追高</div>
       </div>
     </section>
 
@@ -209,13 +222,24 @@
         <button class="btn-ghost" onclick="exportReport()">📥 导出CSV</button>
       </header>
       <div class="panel">
+        <div class="panel-header">
+          <h2>Top 10 操作建议</h2>
+          <span class="tag-warning">💡 建议明日开盘关注 · 预测周期10个交易日</span>
+        </div>
         <table class="data-table" id="reportTable">
           <thead>
             <tr><th>排名</th><th>代码</th><th>名称</th><th>行业</th><th>现价</th>
-                <th>目标价</th><th>预测收益</th><th>止损</th><th>止盈</th></tr>
+                <th>目标价</th><th>预期收益</th><th>建议止损</th><th>建议止盈</th></tr>
           </thead>
           <tbody></tbody>
         </table>
+        <div class="predict-note" style="margin-top:16px">
+          <b>💡 使用建议</b>:
+          目标价为未来5-10个交易日预期价位 ·
+          建议明日开盘后观察，回调2-3%可考虑买入 ·
+          单票仓位建议≤10% ·
+          到达止盈价或止损价及时处理
+        </div>
       </div>
     </section>
 

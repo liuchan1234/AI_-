@@ -395,6 +395,57 @@ body {
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 /* ============================================================
+   数据状态横幅
+   ============================================================ */
+.data-status-banner {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  margin-bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.data-status-banner .status-icon {
+  font-size: 18px;
+  flex-shrink: 0;
+}
+.data-status-banner .status-text {
+  color: var(--text-secondary);
+  flex: 1;
+}
+.data-status-banner .status-text b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.data-status-banner.success {
+  background: rgba(28, 158, 112, 0.1);
+  border-color: rgba(28, 158, 112, 0.3);
+}
+.data-status-banner.warning {
+  background: rgba(250, 178, 25, 0.1);
+  border-color: rgba(250, 178, 25, 0.3);
+}
+.data-status-banner.error {
+  background: rgba(227, 73, 72, 0.1);
+  border-color: rgba(227, 73, 72, 0.3);
+}
+.data-status-banner.info {
+  background: rgba(57, 135, 229, 0.1);
+  border-color: rgba(57, 135, 229, 0.3);
+}
+
+/* 信号强度样式 */
+.signal-stars {
+  color: var(--warning);
+  font-size: 14px;
+  letter-spacing: 1px;
+}
+
+/* ============================================================
    响应式
    ============================================================ */
 @media (max-width: 768px) {

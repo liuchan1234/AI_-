@@ -17,7 +17,8 @@ const API = {
   verifyBacktest: '/api/verify/backtest',
   verifyDates: '/api/verify/available_dates',
   verifyTracking: '/api/verify/tracking',
-  verifyStock: '/api/verify/stock'
+  verifyStock: '/api/verify/stock',
+  dataStatus: '/api/data_status'
 };
 let ALL_CODES = []; // 供预测搜索提示
 
@@ -32,6 +33,23 @@ function pctClass(v) {
   v = parseFloat(v);
   if (isNaN(v)) return '';
   return v >= 0 ? 'up' : 'down';
+}
+function getSignalStars(pred) {
+  // 将预测收益转换为星级（1-5星）
+  pred = parseFloat(pred);
+  if (pred >= 15) return '★★★★★';
+  if (pred >= 10) return '★★★★☆';
+  if (pred >= 5) return '★★★☆☆';
+  if (pred >= 2) return '★★☆☆☆';
+  return '★☆☆☆☆';
+}
+function getSignalText(pred) {
+  pred = parseFloat(pred);
+  if (pred >= 15) return '强烈看好';
+  if (pred >= 10) return '看好';
+  if (pred >= 5) return '关注';
+  if (pred >= 2) return '中性';
+  return '谨慎';
 }
 function toast(msg) {
   const t = document.getElementById('toast');
@@ -56,7 +74,7 @@ function switchPage(name) {
 }
 
 /* ===== 首页看板 ===== */
-function renderDashboard() {
+async function renderDashboard() {
   const idxPct = parseFloat(document.body.dataset.indexPct || '0');
   const ic = parseFloat(document.body.dataset.ic || '0');
   document.getElementById('indexClose').textContent = document.body.dataset.indexClose;
@@ -70,9 +88,12 @@ function renderDashboard() {
     ? `近期IC ${recentIc.toFixed(3)}`
     : (ic >= 0.05 ? '较强' : ic >= 0.03 ? '中等' : ic >= 0.02 ? '偏弱' : '失效');
   document.getElementById('adviceValue').textContent = document.body.dataset.advice;
-  document.getElementById('dashDate').textContent = document.body.dataset.date;
+  document.getElementById('dashDate').textContent = '数据日期: ' + document.body.dataset.date;
 
-  // Top5
+  // 更新数据状态横幅
+  await updateDataStatus();
+
+  // Top5 - 增加信号强度列
   const rows = JSON.parse(decodeURIComponent(document.body.dataset.top5 || '[]'));
   const tbody = document.querySelector('#dashTop5 tbody');
   tbody.innerHTML = rows.map((r, i) => `
@@ -82,11 +103,64 @@ function renderDashboard() {
       <td class="up">${r.name}</td>
       <td>${Number(r.close).toFixed(2)}</td>
       <td class="${pctClass(r.predicted_return)}">${fmtPct(r.predicted_return)}</td>
+      <td><span class="signal-stars">${getSignalStars(r.predicted_return)}</span> ${getSignalText(r.predicted_return)}</td>
     </tr>`).join('');
 
   // 加载图表
   renderIndexChart();
   renderIcChart();
+}
+
+/* ===== 数据状态更新 ===== */
+async function updateDataStatus() {
+  try {
+    const status = await fetchJson(API.dataStatus);
+    const banner = document.getElementById('dataStatusBanner');
+
+    let html = '';
+    let className = 'data-status-banner ';
+
+    if (status.market_state === 'trading') {
+      // 交易中
+      html = `
+        <span class="status-icon">⏰</span>
+        <span class="status-text">
+          <b>当前交易时段 (${status.current_time})</b> ·
+          数据基于 <b>${status.latest_date}</b> 收盘 ·
+          新数据将在 <b>${status.next_update}</b> 自动更新
+        </span>
+      `;
+      className += 'warning';
+    } else if (status.is_fresh) {
+      // 数据新鲜
+      html = `
+        <span class="status-icon">✅</span>
+        <span class="status-text">
+          <b>数据已更新</b> ·
+          最新收盘: <b>${status.latest_date}</b> ·
+          下次更新: <b>${status.next_update}</b> ·
+          ${status.market_state === 'post_market' ? '可根据推荐信号制定明日策略' : status.status_text}
+        </span>
+      `;
+      className += 'success';
+    } else {
+      // 数据延迟
+      html = `
+        <span class="status-icon">⚠️</span>
+        <span class="status-text">
+          <b>数据延迟 ${status.data_lag_days} 天</b> ·
+          最新数据: ${status.latest_date} ·
+          建议手动刷新
+        </span>
+      `;
+      className += 'error';
+    }
+
+    banner.innerHTML = html;
+    banner.className = className;
+  } catch (e) {
+    console.error('更新数据状态失败:', e);
+  }
 }
 
 /* ===== ECharts 通用配置 ===== */
@@ -186,6 +260,8 @@ async function loadSelect() {
         ? `<button class="ai-btn-detail" onclick="event.stopPropagation();openNews('${r.code}','${r.name}')">📰 新闻</button>`
         : '';
       const sparkData = spark[r.code] || [];
+      const signalStars = getSignalStars(r.predicted_return);
+      const signalText = getSignalText(r.predicted_return);
       return `
       <tr onclick="searchCode('${r.code}')">
         <td><span class="rank-badge ${i === 0 ? 'top' : ''}">${r.rank}</span></td>
@@ -193,7 +269,12 @@ async function loadSelect() {
         <td class="stock-name">${r.name}</td>
         <td>${r.industry || '--'}</td>
         <td>${r.close}</td>
-        <td class="${pctClass(r.predicted_return)}">${fmtPct(r.predicted_return)}</td>
+        <td class="${pctClass(r.predicted_return)}">
+          ${fmtPct(r.predicted_return)}
+          <div style="color:var(--text-muted);font-size:11px">
+            <span class="signal-stars">${signalStars}</span> ${signalText}
+          </div>
+        </td>
         <td style="color:${r.confidence >= 80 ? 'var(--good)' : r.confidence >= 60 ? 'var(--warning)' : 'var(--down)'}">${r.confidence}</td>
         <td><div class="spark-cell" data-spark="${r.code}"></div></td>
         <td>${aiTag}${aiReason}</td>
@@ -685,3 +766,10 @@ try {
 } catch (e) {}
 
 window.addEventListener('DOMContentLoaded', renderDashboard);
+
+// 每分钟更新一次数据状态（动态显示市场状态）
+setInterval(() => {
+  if (document.querySelector('.page.active')?.id === 'page-dashboard') {
+    updateDataStatus();
+  }
+}, 60000); // 60秒刷新一次
