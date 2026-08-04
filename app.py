@@ -231,6 +231,23 @@ def train_model(features_df, factors=ALL_FACTORS):
                 rank_ics.append(r)
     rank_ic = float(np.mean(rank_ics)) if rank_ics else 0.0
 
+    # 近期IC（最近30个交易日）——更能反映模型当前状态
+    recent_ic = rank_ic
+    try:
+        # 按日期算每日IC，取最近30天
+        daily = []
+        for date, grp in test_copy.groupby('date'):
+            if len(grp) >= 5:
+                r = grp['pred'].rank().corr(grp['future_return_10'].rank(), method='spearman')
+                if not np.isnan(r):
+                    daily.append((date, r))
+        daily.sort(key=lambda x: x[0])
+        if len(daily) >= 5:
+            recent_days = daily[-min(30, len(daily)):]
+            recent_ic = float(np.mean([r for _, r in recent_days]))
+    except Exception as e:
+        print(f"[IC] 近期IC计算失败: {e}")
+
     # 计算训练期因子范围（用于置信度评估）
     factor_ranges = {}
     for f in factors:
@@ -240,7 +257,7 @@ def train_model(features_df, factors=ALL_FACTORS):
             'mean': float(train[f].mean()),
             'std': float(train[f].std())
         }
-    return model, rank_ic, factor_ranges
+    return model, rank_ic, factor_ranges, recent_ic
 
 
 # ================================================================
@@ -253,6 +270,7 @@ _state = {
     'last_prediction': None,
     'last_update': None,
     'rank_ic': None,
+    'recent_ic': None,
     'factor_ranges': None,
     'ai_results': None,      # AI新闻分析结果 {code: {...}}
     'ai_status': '未分析',   # AI分析状态
@@ -570,7 +588,7 @@ def refresh_all():
         result = train_model(features_df)
         if result is None:
             return False
-        model, rank_ic, factor_ranges = result
+        model, rank_ic, factor_ranges, recent_ic = result
 
         # 最新一天预测
         latest_date = features_df['date'].max()
@@ -597,12 +615,15 @@ def refresh_all():
         _state['last_prediction'] = latest
         _state['last_update'] = datetime.datetime.now()
         _state['rank_ic'] = rank_ic
+        _state['recent_ic'] = recent_ic
         _state['factor_ranges'] = factor_ranges
 
         # 缓存到文件（便于下次启动恢复）
         try:
             with open(os.path.join(DATA_DIR, 'rank_ic.txt'), 'w') as f:
                 f.write(str(rank_ic))
+            with open(os.path.join(DATA_DIR, 'recent_ic.txt'), 'w') as f:
+                f.write(str(recent_ic))
             with open(os.path.join(DATA_DIR, 'last_update.txt'), 'w') as f:
                 f.write(_state['last_update'].strftime('%Y-%m-%d %H:%M:%S'))
             # 保存因子范围（置信度用）
@@ -728,6 +749,7 @@ def ensure_ready():
         _state['raw_df'], _state['index_df'] = load_data()
         # 从缓存恢复IC（若无缓存，用特征表重算）
         _state['rank_ic'] = _load_cached_rank_ic()
+        _state['recent_ic'] = _load_cached_recent_ic()
         _state['last_update'] = _load_last_update()
     # 数据缺失 或 无因子范围（旧版本数据）时，触发后台刷新重建
     if (_state['model'] is None or _state['last_prediction'] is None
@@ -750,6 +772,18 @@ def _file_encoding_bad(path):
 def _load_cached_rank_ic():
     """从缓存文件读取Rank IC"""
     ic_file = os.path.join(DATA_DIR, 'rank_ic.txt')
+    if os.path.exists(ic_file):
+        try:
+            with open(ic_file, 'r') as f:
+                return float(f.read().strip())
+        except Exception:
+            pass
+    return None
+
+
+def _load_cached_recent_ic():
+    """从缓存文件读取近期IC"""
+    ic_file = os.path.join(DATA_DIR, 'recent_ic.txt')
     if os.path.exists(ic_file):
         try:
             with open(ic_file, 'r') as f:
@@ -1245,20 +1279,39 @@ def get_summary():
     idx_d = idx_d.sort_values('date')
     last_idx_row = idx_d.iloc[-1]
 
-    ic = _state['rank_ic'] or 0
-    # 建议仓位
-    if ic >= 0.05:
-        advice = "可加大仓位(5-10只)"
-        adv_level = "high"
-    elif ic >= 0.03:
-        advice = "正常仓位(3-5只)"
-        adv_level = "mid"
-    elif ic >= 0.02:
-        advice = "轻仓试探(1-2只)"
-        adv_level = "low"
+    # 用近期IC（最近30天）判断模型当前状态，更准确
+    # 近期IC波动大，阈值相应放宽
+    recent_ic = _state.get('recent_ic')
+    overall_ic = _state.get('rank_ic') or 0
+    if recent_ic is not None:
+        ic = recent_ic
+        if ic >= 0.10:
+            advice = "可加大仓位(5-10只)"
+            adv_level = "high"
+        elif ic >= 0.05:
+            advice = "正常仓位(3-5只)"
+            adv_level = "mid"
+        elif ic >= 0.02:
+            advice = "轻仓试探(1-2只)"
+            adv_level = "low"
+        else:
+            advice = "建议观望/空仓"
+            adv_level = "danger"
     else:
-        advice = "建议观望/空仓"
-        adv_level = "danger"
+        # 无近期IC时用历史平均IC
+        ic = overall_ic
+        if ic >= 0.05:
+            advice = "可加大仓位(5-10只)"
+            adv_level = "high"
+        elif ic >= 0.03:
+            advice = "正常仓位(3-5只)"
+            adv_level = "mid"
+        elif ic >= 0.02:
+            advice = "轻仓试探(1-2只)"
+            adv_level = "low"
+        else:
+            advice = "建议观望/空仓"
+            adv_level = "danger"
 
     # 大盘状态
     if last_idx_row.get('close', 0) > (idx_d['close'].rolling(20).mean().iloc[-1] if len(idx_d)>20 else 0):
@@ -1274,6 +1327,7 @@ def get_summary():
         'index_pct': round(float(last_idx_row.get('pctChg', 0)), 2),
         'market_state': market_state,
         'ic': round(ic, 4),
+        'recent_ic': round(recent_ic, 4) if recent_ic is not None else None,
         'advice': advice,
         'adv_level': adv_level,
         'last_update': _state['last_update'].strftime('%Y-%m-%d %H:%M') if _state['last_update'] else '-',
@@ -1295,6 +1349,7 @@ def index():
         'index_pct': s.get('index_pct', 0),
         'market_state': s.get('market_state', '--'),
         'ic': s.get('ic', 0),
+        'recent_ic': s.get('recent_ic'),
         'advice': s.get('advice', '--'),
         'last_update': s.get('last_update', '-'),
         'top5_json': _json.dumps(s.get('top5', []), ensure_ascii=False),

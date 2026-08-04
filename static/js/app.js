@@ -65,8 +65,10 @@ function renderDashboard() {
   idxPctEl.className = 'card-sub ' + pctClass(idxPct);
   document.getElementById('marketState').textContent = document.body.dataset.marketState;
   document.getElementById('icValue').textContent = ic.toFixed(3);
-  document.getElementById('icLevel').textContent =
-    ic >= 0.05 ? '较强' : ic >= 0.03 ? '中等' : ic >= 0.02 ? '偏弱' : '失效';
+  const recentIc = document.body.dataset.recentIc ? parseFloat(document.body.dataset.recentIc) : null;
+  document.getElementById('icLevel').textContent = recentIc !== null
+    ? `近期IC ${recentIc.toFixed(3)}`
+    : (ic >= 0.05 ? '较强' : ic >= 0.03 ? '中等' : ic >= 0.02 ? '偏弱' : '失效');
   document.getElementById('adviceValue').textContent = document.body.dataset.advice;
   document.getElementById('dashDate').textContent = document.body.dataset.date;
 
