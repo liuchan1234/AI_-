@@ -35,7 +35,8 @@ const IntelligentKanban = {
     }
 
     if (typeof showMessage !== 'undefined') {
-      showMessage(message, 5000, 9);
+      // 标记这是智能对话，传递特殊标记
+      showMessage(message, 5000, '__INTELLIGENT__');
       this.lastMessage = message;
       this.lastSpeakTime = now;
       console.log('✅ 消息已发送');

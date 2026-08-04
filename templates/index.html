@@ -359,24 +359,16 @@
 <!-- 自定义showMessage函数（覆盖autoload的版本） -->
 <script>
   // 立即定义showMessage（不等待autoload加载）
-  // 用一个标志位来区分是否是我们的智能对话
-  window.intelligentDialogueEnabled = true;
-
   window.showMessage = function(text, duration, priority) {
-    // 如果智能对话系统已加载，只允许智能对话通过
-    if (window.intelligentDialogueEnabled && typeof IntelligentKanban !== 'undefined') {
-      // 检查是否是智能对话（通过调用栈判断）
-      const stack = new Error().stack;
-      const isIntelligent = stack.includes('IntelligentKanban') || stack.includes('KanbanMusume');
+    // 如果priority是我们的标记，说明是智能对话
+    const isIntelligent = priority === '__INTELLIGENT__';
 
-      // 只显示智能对话，屏蔽autoload的默认文案
-      if (!isIntelligent) {
-        console.log('🚫 屏蔽autoload默认对话:', text);
-        return;
-      }
+    if (isIntelligent) {
+      console.log('✅ 智能对话:', text);
+    } else {
+      console.log('🚫 屏蔽autoload默认对话:', text);
+      return; // 屏蔽autoload的默认对话
     }
-
-    console.log('🎀 看板娘说:', text);
 
     // 创建对话框
     let tip = document.getElementById('waifu-tips');
