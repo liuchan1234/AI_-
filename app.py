@@ -719,6 +719,62 @@ def health():
     """健康检查：立即返回，不触发重活"""
     return jsonify({'status': 'ok', 'ready': _state['model'] is not None})
 
+
+@app.route('/api/charts/index_trend')
+def api_charts_index_trend():
+    """首页：沪深300近期走势（近120个交易日）"""
+    if _state['index_df'] is None:
+        return jsonify({'dates': [], 'values': []})
+    idx = _state['index_df'].copy()
+    idx['date'] = pd.to_datetime(idx['date'])
+    idx = idx.sort_values('date').tail(120)
+    return jsonify({
+        'dates': [d.strftime('%m-%d') for d in idx['date']],
+        'values': [round(float(v), 2) for v in idx['close']],
+    })
+
+
+@app.route('/api/charts/ic_trend')
+def api_charts_ic_trend():
+    """首页：模型IC趋势"""
+    # 用预测数据的RankIC时序（若已计算）
+    return jsonify({'dates': [], 'values': [], 'rank_ic': _state.get('rank_ic')})
+
+
+@app.route('/api/charts/kline')
+def api_charts_kline():
+    """个股预测页：K线 + 预测区间"""
+    code = request.args.get('code', '')
+    if _state['raw_df'] is None:
+        return jsonify({'error': 'no data'}), 500
+    raw = _state['raw_df']
+    match = raw[raw['code'] == code]
+    if len(match) == 0:
+        return jsonify({'error': 'not found'}), 404
+    k = match.sort_values('date').tail(60)
+    k['date'] = pd.to_datetime(k['date'])
+    return jsonify({
+        'dates': [d.strftime('%m-%d') for d in k['date']],
+        'k': [[round(float(r['open']), 2), round(float(r['close']), 2),
+               round(float(r['low']), 2), round(float(r['high']), 2)]
+              for _, r in k.iterrows()],
+    })
+
+
+@app.route('/api/charts/sparkline')
+def api_charts_sparkline():
+    """选股页：Top N股票近20日迷你走势"""
+    if _state['raw_df'] is None:
+        return jsonify({})
+    raw = _state['raw_df']
+    result = {}
+    for code in request.args.getlist('code'):
+        match = raw[raw['code'] == code].sort_values('date').tail(20)
+        if len(match) > 0:
+            result[code] = [round(float(v), 2) for v in match['close']]
+    return jsonify(result)
+
+
 # 全局各页面共享的 data
 def get_summary():
     """首页看板数据"""

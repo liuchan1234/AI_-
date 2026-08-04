@@ -9,7 +9,11 @@ const API = {
   report: '/api/report',
   aiAnalyze: '/api/ai/analyze',
   aiResults: '/api/ai/results',
-  aiChat: '/api/ai/chat'
+  aiChat: '/api/ai/chat',
+  indexTrend: '/api/charts/index_trend',
+  icTrend: '/api/charts/ic_trend',
+  kline: '/api/charts/kline',
+  sparkline: '/api/charts/sparkline'
 };
 let ALL_CODES = []; // 供预测搜索提示
 
@@ -72,6 +76,74 @@ function renderDashboard() {
       <td>${Number(r.close).toFixed(2)}</td>
       <td class="${pctClass(r.predicted_return)}">${fmtPct(r.predicted_return)}</td>
     </tr>`).join('');
+
+  // 加载图表
+  renderIndexChart();
+  renderIcChart();
+}
+
+/* ===== ECharts 通用配置 ===== */
+function echartBase() {
+  const colors = ['#3987e5', '#eb6834', '#1baf7a', '#eda100', '#e87ba4'];
+  return {
+    textStyle: { color: '#a8b3c5', fontFamily: 'system-ui, sans-serif' },
+    grid: { left: 50, right: 16, top: 24, bottom: 28 },
+    tooltip: {
+      trigger: 'axis',
+      backgroundColor: '#1a2230',
+      borderColor: '#2a3648',
+      textStyle: { color: '#e8ecf2' }
+    },
+    color: colors
+  };
+}
+
+async function renderIndexChart() {
+  const el = document.getElementById('indexChart');
+  if (!el || typeof echarts === 'undefined') return;
+  try {
+    const data = await fetchJson(API.indexTrend);
+    const chart = echarts.init(el);
+    chart.setOption({
+      ...echartBase(),
+      xAxis: { type: 'category', data: data.dates, axisLine: { lineStyle: { color: '#2a3648' } }, axisLabel: { color: '#6b7686', fontSize: 10 }, axisTick: { show: false } },
+      yAxis: { type: 'value', scale: true, splitLine: { lineStyle: { color: '#1a2230' } }, axisLabel: { color: '#6b7686', fontSize: 10 } },
+      series: [{
+        type: 'line', data: data.values, smooth: true, symbol: 'none',
+        lineStyle: { width: 2, color: '#3987e5' },
+        areaStyle: { color: {
+          type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+          colorStops: [{ offset: 0, color: 'rgba(57,135,229,0.25)' }, { offset: 1, color: 'rgba(57,135,229,0)' }]
+        }}
+      }]
+    });
+    window.addEventListener('resize', () => chart.resize());
+  } catch (e) {}
+}
+
+async function renderIcChart() {
+  const el = document.getElementById('icChart');
+  if (!el || typeof echarts === 'undefined') return;
+  try {
+    const data = await fetchJson(API.icTrend);
+    const ic = data.rank_ic || 0;
+    const chart = echarts.init(el);
+    chart.setOption({
+      ...echartBase(),
+      xAxis: { type: 'category', data: ['当前'], axisLine: { lineStyle: { color: '#2a3648' } }, axisLabel: { color: '#6b7686', fontSize: 10 } },
+      yAxis: { type: 'value', min: 0, max: 0.1, splitLine: { lineStyle: { color: '#1a2230' } }, axisLabel: { color: '#6b7686', fontSize: 10 } },
+      series: [{
+        type: 'bar', data: [ic],
+        barWidth: 60,
+        itemStyle: {
+          borderRadius: [6, 6, 0, 0],
+          color: ic >= 0.05 ? '#199e70' : ic >= 0.03 ? '#3987e5' : '#eda100'
+        },
+        label: { show: true, position: 'top', formatter: ic.toFixed(3), color: '#e8ecf2' }
+      }]
+    });
+    window.addEventListener('resize', () => chart.resize());
+  } catch (e) {}
 }
 
 /* ===== 智能选股 ===== */
@@ -89,30 +161,57 @@ async function loadSelect() {
       fetchJson(API.aiResults).catch(() => ({ results: {} }))
     ]);
     const aiResults = aiRes.results || {};
+    // 并行获取迷你趋势数据
+    const codes = data.map(r => r.code);
+    let spark = {};
+    try {
+      spark = await fetchJson(API.sparkline + '?' + codes.map(c => 'code=' + c).join('&'));
+    } catch (e) {}
     tbody.innerHTML = data.map((r, i) => {
       const ai = aiResults[r.code] || {};
       const aiTag = ai.verdict
         ? `<span class="ai-tag ai-${ai.verdict}">${ai.verdict}</span>`
-        : '<span style="color:var(--text-dim)">--</span>';
+        : '<span style="color:var(--text-muted)">--</span>';
       const aiReason = ai.reason
-        ? `<div style="color:var(--text-dim);font-size:11px;max-width:180px;line-height:1.4">${ai.reason}</div>`
+        ? `<div style="color:var(--text-muted);font-size:11px;max-width:180px;line-height:1.4">${ai.reason}</div>`
         : '';
       const newsBtn = (ai.news_summary && ai.news_summary.length > 0)
         ? `<button class="ai-btn-detail" onclick="event.stopPropagation();openNews('${r.code}','${r.name}')">📰 新闻</button>`
         : '';
+      const sparkData = spark[r.code] || [];
       return `
       <tr onclick="searchCode('${r.code}')">
         <td><span class="rank-badge ${i === 0 ? 'top' : ''}">${r.rank}</span></td>
-        <td>${r.code}</td>
-        <td class="up">${r.name}</td>
+        <td class="code-cell">${r.code}</td>
+        <td class="stock-name">${r.name}</td>
         <td>${r.industry || '--'}</td>
         <td>${r.close}</td>
         <td class="${pctClass(r.predicted_return)}">${fmtPct(r.predicted_return)}</td>
-        <td style="color:${r.confidence >= 80 ? 'var(--success)' : r.confidence >= 60 ? 'var(--gold)' : 'var(--down)'}">${r.confidence}</td>
+        <td style="color:${r.confidence >= 80 ? 'var(--good)' : r.confidence >= 60 ? 'var(--warning)' : 'var(--down)'}">${r.confidence}</td>
+        <td><div class="spark-cell" data-spark="${r.code}"></div></td>
         <td>${aiTag}${aiReason}</td>
         <td><div style="display:flex;gap:4px">${newsBtn}<button class="ai-btn-detail" onclick="event.stopPropagation();openChat('${r.code}','${r.name}')">💬 追问</button></div></td>
       </tr>`;
     }).join('');
+    // 渲染迷你趋势图
+    if (typeof echarts !== 'undefined') {
+      data.forEach(r => {
+        const sparkData = spark[r.code] || [];
+        const cell = document.querySelector(`.spark-cell[data-spark="${r.code}"]`);
+        if (cell && sparkData.length > 1) {
+          const c = echarts.init(cell);
+          c.setOption({
+            grid: { left: 2, right: 2, top: 4, bottom: 4 },
+            xAxis: { type: 'category', show: false, data: sparkData.map((_, i) => i) },
+            yAxis: { type: 'value', show: false },
+            series: [{
+              type: 'line', data: sparkData, symbol: 'none', smooth: true,
+              lineStyle: { width: 1.5, color: sparkData[sparkData.length-1] >= sparkData[0] ? '#e34948' : '#199e70' }
+            }]
+          });
+        }
+      });
+    }
     ALL_CODES = data.map(r => ({ code: r.code, name: r.name }));
     const aiStatusEl = document.getElementById('aiStatus');
     aiStatusEl.textContent = aiRes.status ? `🤖 AI新闻分析：${aiRes.status}` : '';
@@ -255,10 +354,38 @@ async function loadPredict() {
     document.getElementById('pStop').textContent = d.stop_loss;
     document.getElementById('pTake').textContent = d.take_profit;
     renderPriceLadder(d);
+    renderKline(d.code);
     el.style.display = 'block';
   } catch (e) {
     toast('未找到该股票，请检查代码或名称');
   }
+}
+
+async function renderKline(code) {
+  const el = document.getElementById('klineChart');
+  if (!el || typeof echarts === 'undefined') return;
+  try {
+    const d = await fetchJson(`${API.kline}?code=${encodeURIComponent(code)}`);
+    if (d.error || !d.k || d.k.length === 0) return;
+    const chart = echarts.init(el);
+    chart.setOption({
+      ...echartBase(),
+      backgroundColor: 'transparent',
+      grid: { left: 60, right: 16, top: 16, bottom: 28 },
+      xAxis: { type: 'category', data: d.dates, axisLine: { lineStyle: { color: '#2a3648' } }, axisLabel: { color: '#6b7686', fontSize: 10 }, axisTick: { show: false } },
+      yAxis: { type: 'value', scale: true, splitLine: { lineStyle: { color: '#1a2230' } }, axisLabel: { color: '#6b7686', fontSize: 10 } },
+      dataZoom: [{ type: 'inside', start: 40, end: 100 }],
+      series: [{
+        type: 'candlestick',
+        data: d.k,
+        itemStyle: {
+          color: '#e34948', color0: '#199e70',
+          borderColor: '#e34948', borderColor0: '#199e70'
+        }
+      }]
+    });
+    window.addEventListener('resize', () => chart.resize());
+  } catch (e) {}
 }
 
 function renderPriceLadder(d) {

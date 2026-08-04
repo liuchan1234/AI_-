@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>量化选股助手</title>
 <link rel="stylesheet" href="/static/css/style.css">
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
 </head>
 <body data-date="{{ date }}" data-index-close="{{ index_close }}" data-index-pct="{{ index_pct }}"
       data-market-state="{{ market_state }}" data-ic="{{ ic }}" data-advice="{{ advice }}"
@@ -74,6 +74,18 @@
         </div>
       </div>
 
+      <!-- 图表区 -->
+      <div class="cards" style="grid-template-columns: 2fr 1fr;">
+        <div class="panel" style="margin-bottom:0">
+          <div class="panel-header"><h2>沪深300 近期走势</h2></div>
+          <div class="chart-container" id="indexChart"></div>
+        </div>
+        <div class="panel" style="margin-bottom:0">
+          <div class="panel-header"><h2>模型 IC 趋势</h2></div>
+          <div class="chart-container" id="icChart"></div>
+        </div>
+      </div>
+
       <!-- 今日Top5 -->
       <div class="panel">
         <div class="panel-header">
@@ -125,7 +137,7 @@
         </div>
         <table class="data-table" id="selectTable">
           <thead>
-            <tr><th>排名</th><th>代码</th><th>名称</th><th>行业</th><th>现价</th><th>预测收益</th><th>置信度</th><th>AI风险</th><th></th></tr>
+            <tr><th>排名</th><th>代码</th><th>名称</th><th>行业</th><th>现价</th><th>预测收益</th><th>置信度</th><th>近20日趋势</th><th>AI风险</th><th></th></tr>
           </thead>
           <tbody></tbody>
         </table>
@@ -173,6 +185,8 @@
         </div>
         <!-- 价格区间图 -->
         <div class="price-ladder" id="priceLadder"></div>
+        <!-- K线图 -->
+        <div class="chart-container" id="klineChart" style="height:320px"></div>
         <div class="predict-metrics">
           <div class="metric"><div class="m-label">10天目标价</div><div class="m-value up" id="pTarget">--</div></div>
           <div class="metric"><div class="m-label">乐观价</div><div class="m-value" id="pOptimistic">--</div></div>
