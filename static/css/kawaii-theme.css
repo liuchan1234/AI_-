@@ -414,12 +414,12 @@ select.filter-select:focus {
 }
 
 /* ============================================================
-   Live2D看板娘位置调整 - 强制定位到右下角
+   Live2D看板娘位置调整 - 强制定位到右下角，稍微往左偏移
    ============================================================ */
 #waifu {
   position: fixed !important;
   bottom: 0 !important;
-  right: 0 !important;
+  right: 80px !important;  /* 从右边缘往左偏移80px，避免遮挡按钮 */
   left: auto !important;
   top: auto !important;
   z-index: 999 !important;
