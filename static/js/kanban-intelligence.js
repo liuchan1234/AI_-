@@ -14,16 +14,31 @@ const IntelligentKanban = {
   // 说话（带去重和冷却）
   say(message, priority = false) {
     const now = Date.now();
+    const timeSinceLastSpeak = now - this.lastSpeakTime;
+
+    console.log('=== say() 调用 ===');
+    console.log('消息:', message);
+    console.log('优先级:', priority);
+    console.log('上次消息:', this.lastMessage);
+    console.log('距上次说话:', timeSinceLastSpeak + 'ms');
+
     // 相同消息不重复
-    if (message === this.lastMessage) return;
+    if (message === this.lastMessage) {
+      console.log('❌ 消息与上次相同，跳过');
+      return;
+    }
+
     // 普通消息需要冷却3秒（降低冷却时间）
-    if (!priority && now - this.lastSpeakTime < 3000) return;
+    if (!priority && timeSinceLastSpeak < 3000) {
+      console.log('❌ 冷却时间未到，跳过');
+      return;
+    }
 
     if (typeof showMessage !== 'undefined') {
       showMessage(message, 5000, 9);
       this.lastMessage = message;
       this.lastSpeakTime = now;
-      console.log('🎀 看板娘说:', message);
+      console.log('✅ 消息已发送');
     } else {
       console.warn('⚠️ showMessage未定义，无法显示对话');
     }
