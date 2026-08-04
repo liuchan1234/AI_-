@@ -957,7 +957,9 @@ def api_verify_backtest():
         idx_cut = idx[idx['date'] <= target]
 
         if len(raw_cut) == 0:
-            return jsonify({'error': '该日期无数据，请选择更早的日期'}), 404
+            r_min = str(raw['date'].min().date())
+            r_max = str(raw['date'].max().date())
+            return jsonify({'error': f'该日期无数据。数据范围: {r_min} 至 {r_max}'}), 404
 
         # 计算因子（用历史数据，无未来信息）
         features = compute_factors(raw_cut, idx_cut)
@@ -965,13 +967,17 @@ def api_verify_backtest():
         # 解析目标日期：若目标日无因子数据，向前回溯最近的有数据交易日（最多10天）
         target = _resolve_valid_date(features, target)
         if target is None:
-            return jsonify({'error': '该日期附近无有效数据'}), 404
+            n_dates = int(features['date'].nunique())
+            return jsonify({'error': f'该日期附近无有效数据。features日期数: {n_dates}'}), 404
 
         day = features[features['date'] == target].copy()
         # 尝试逐步放宽（若因子不足，可能某些股票缺历史）
         day = day.dropna(subset=ALL_FACTORS)
         if len(day) < 5:
-            return jsonify({'error': f'{str(target.date())} 有效数据不足({len(day)}只)'}), 404
+            _flog(f"[回测] {str(target.date())} 有效数据不足: {len(day)}只, raw_cut={len(raw_cut)}, features日期={features['date'].nunique()}")
+            r_min = str(raw['date'].min().date())
+            r_max = str(raw['date'].max().date())
+            return jsonify({'error': f'{str(target.date())} 有效数据不足({len(day)}只)，数据范围 {r_min}~{r_max}'}), 404
 
         # 预测
         X = day[ALL_FACTORS]
