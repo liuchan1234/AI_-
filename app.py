@@ -1740,6 +1740,63 @@ def api_ai_chat():
         return jsonify({'error': str(e)}), 500
 
 
+@app.route('/api/kanban/smart_comment', methods=['POST'])
+def api_kanban_smart_comment():
+    """看板娘智能评论：根据场景生成个性化对话"""
+    if not AI_ENABLED:
+        return jsonify({'error': 'AI不可用'}), 500
+
+    data = request.get_json() or {}
+    scenario = data.get('scenario', '')  # stock_predict, news_summary, etc.
+    context = data.get('context', {})
+
+    if scenario == 'stock_predict':
+        # 个股预测评论
+        code = context.get('code', '')
+        name = context.get('name', '')
+        predicted_return = context.get('predicted_return', 0)
+
+        prompt = f'''你是一个可爱的量化交易助手看板娘，性格活泼、关心用户、专业但不失可爱。
+
+用户刚查询了股票：{name}（{code}）
+模型预测10天收益：{predicted_return:.2%}
+
+请用1句话评论这个预测结果（30-50字），要求：
+1. 符合看板娘人设（可爱但专业）
+2. 包含emoji表情和颜文字
+3. 给出实用建议（根据收益高低）
+4. 如果收益>15%提醒风险，5-15%积极看好，<5%谨慎观望
+
+直接输出对话内容，不要前缀。'''
+
+    elif scenario == 'news_risk':
+        # 新闻风险评论
+        stock_name = context.get('name', '')
+        verdict = context.get('verdict', '中性')
+        reason = context.get('reason', '')
+
+        prompt = f'''你是可爱的量化交易助手看板娘。
+
+AI刚分析了 {stock_name} 的新闻：
+判断：{verdict}
+原因：{reason}
+
+请用1句话评论（30字内），要符合看板娘人设（可爱+专业），包含emoji。
+
+直接输出对话，不要前缀。'''
+
+    else:
+        return jsonify({'error': '未知场景'}), 400
+
+    try:
+        comment = ai_news.call_deepseek(prompt, max_tokens=100)
+        # 去除可能的引号
+        comment = comment.strip().strip('"').strip("'")
+        return jsonify({'comment': comment})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/report')
 def api_report():
     """生成预测报告（目标价/止损止盈）"""

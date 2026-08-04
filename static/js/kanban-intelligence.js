@@ -420,8 +420,47 @@ const IntelligentKanban = {
 
   // 对外接口：股票特征
   onStockFeature(stock) {
+    // 先用规则快速响应
     const msg = this.getStockFeatureMessage(stock);
     if (msg) this.say(msg, true); // 优先消息
+
+    // 然后异步调用AI生成更智能的评论
+    this.getAiStockComment(stock);
+  },
+
+  // AI增强：个股智能评论
+  async getAiStockComment(stock) {
+    if (!stock || !stock.code) return;
+
+    try {
+      const response = await fetch('/api/kanban/smart_comment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scenario: 'stock_predict',
+          context: {
+            code: stock.code,
+            name: stock.name,
+            predicted_return: stock.predicted_return
+          }
+        })
+      });
+
+      if (!response.ok) {
+        console.log('AI评论API失败，使用规则对话');
+        return;
+      }
+
+      const data = await response.json();
+      if (data.comment) {
+        // 等待3秒后说AI生成的话（避免和规则对话冲突）
+        setTimeout(() => {
+          this.say(data.comment, true);
+        }, 3500);
+      }
+    } catch (e) {
+      console.log('AI评论调用失败:', e);
+    }
   },
 
   // 对外接口：闲聊（定时触发）
