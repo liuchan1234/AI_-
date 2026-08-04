@@ -246,7 +246,7 @@ const IntelligentKanban = {
       case 'evening':
         const eveningMsgs = [
           `晚上好~ (｡･ω･｡)ﾉ゛ 来复盘一下今天的交易吧！总结经验很重要哦~`,
-          `晚安时光~ ✨ 今天${indexPct > 0 ? '赚了' : '亏了'}${Math.abs(indexPct).toFixed(2)}%，明天会更好的！`,
+          `晚安时光~ ✨ 今天大盘${indexPct > 0 ? '涨了' : '跌了'}${Math.abs(indexPct).toFixed(2)}%，明天会更好的！`,
           `傍晚啦~ 研究一下明天的推荐股票？准备功课做足才能赚钱~ (๑•̀ㅂ•́)و✧`
         ];
         return this.randomPick(eveningMsgs);
