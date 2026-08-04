@@ -420,19 +420,28 @@ const IntelligentKanban = {
 
   // 对外接口：股票特征
   onStockFeature(stock) {
+    console.log('📊 onStockFeature 调用:', stock);
+
     // 先用规则快速响应
     const msg = this.getStockFeatureMessage(stock);
     if (msg) this.say(msg, true); // 优先消息
 
     // 然后异步调用AI生成更智能的评论
+    console.log('🤖 准备调用AI评论...');
     this.getAiStockComment(stock);
   },
 
   // AI增强：个股智能评论
   async getAiStockComment(stock) {
-    if (!stock || !stock.code) return;
+    console.log('🤖 getAiStockComment 开始:', stock);
+
+    if (!stock || !stock.code) {
+      console.log('❌ 股票信息不完整，跳过AI评论');
+      return;
+    }
 
     try {
+      console.log('📡 发送AI评论请求...');
       const response = await fetch('/api/kanban/smart_comment', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -446,20 +455,26 @@ const IntelligentKanban = {
         })
       });
 
+      console.log('📡 AI评论响应状态:', response.status);
+
       if (!response.ok) {
-        console.log('AI评论API失败，使用规则对话');
+        console.log('❌ AI评论API失败，使用规则对话');
         return;
       }
 
       const data = await response.json();
+      console.log('📡 AI评论数据:', data);
+
       if (data.comment) {
+        console.log('⏰ 3.5秒后将显示AI评论:', data.comment);
         // 等待3秒后说AI生成的话（避免和规则对话冲突）
         setTimeout(() => {
+          console.log('🤖 显示AI评论');
           this.say(data.comment, true);
         }, 3500);
       }
     } catch (e) {
-      console.log('AI评论调用失败:', e);
+      console.log('❌ AI评论调用失败:', e);
     }
   },
 
