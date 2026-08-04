@@ -398,8 +398,29 @@ body {
   transition: all 0.3s;
   z-index: 1000;
   font-size: 13px;
+  max-width: 400px;
+  text-align: center;
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+.toast.loading {
+  padding-left: 44px;
+  position: relative;
+}
+
+.toast.loading::before {
+  content: '';
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+}
 
 /* ============================================================
    数据状态横幅
@@ -450,6 +471,66 @@ body {
   color: var(--warning);
   font-size: 14px;
   letter-spacing: 1px;
+}
+
+/* ============================================================
+   骨架屏加载动画
+   ============================================================ */
+@keyframes skeleton-loading {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--surface-2) 0%,
+    var(--surface-3) 50%,
+    var(--surface-2) 100%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-loading 1.5s ease-in-out infinite;
+  border-radius: 4px;
+}
+
+.skeleton-row {
+  display: flex;
+  gap: 12px;
+  padding: 12px;
+  align-items: center;
+}
+
+.skeleton-text {
+  height: 14px;
+  flex: 1;
+}
+
+.skeleton-text.short {
+  flex: 0 0 80px;
+}
+
+.skeleton-text.medium {
+  flex: 0 0 120px;
+}
+
+.loading-placeholder {
+  text-align: center;
+  padding: 60px 20px;
+  color: var(--text-muted);
+}
+
+.loading-placeholder .spinner {
+  width: 40px;
+  height: 40px;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  margin: 0 auto 16px;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
 }
 
 /* ============================================================

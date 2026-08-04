@@ -162,17 +162,17 @@
 
       <!-- 筛选器 -->
       <div class="filters">
-        <select id="fTopN" class="filter-select">
+        <select id="fTopN" class="filter-select" onchange="debouncedLoadSelect()">
           <option value="5">Top 5</option>
           <option value="10" selected>Top 10</option>
           <option value="15">Top 15</option>
           <option value="20">Top 20</option>
         </select>
-        <select id="fIndustry" class="filter-select">
+        <select id="fIndustry" class="filter-select" onchange="debouncedLoadSelect()">
           <option value="全部">全部行业</option>
         </select>
         <div class="filter-check">
-          <input type="checkbox" id="fExcludeST">
+          <input type="checkbox" id="fExcludeST" onchange="debouncedLoadSelect()">
           <label for="fExcludeST">排除ST</label>
         </div>
         <button class="btn-primary" onclick="loadSelect()">筛选</button>

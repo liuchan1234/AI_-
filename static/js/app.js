@@ -52,16 +52,33 @@ function getSignalText(pred) {
   if (pred >= 2) return '中性';
   return '谨慎';
 }
-function toast(msg) {
+function toast(msg, loading = false) {
   const t = document.getElementById('toast');
   t.textContent = msg;
-  t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 2500);
+  t.className = 'toast show' + (loading ? ' loading' : '');
+  if (!loading) {
+    setTimeout(() => t.classList.remove('show'), 2500);
+  }
+  return {
+    close: () => t.classList.remove('show')
+  };
 }
 async function fetchJson(url) {
   const res = await fetch(url);
   if (!res.ok) throw new Error('请求失败: ' + res.status);
   return res.json();
+}
+
+/* ===== 防抖函数 ===== */
+function debounce(func, delay) {
+  let timer = null;
+  return function(...args) {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      func.apply(this, args);
+      timer = null;
+    }, delay);
+  };
 }
 
 /* ===== 数据缓存 ===== */
@@ -94,6 +111,50 @@ const DataCache = {
       this.verify = null;
       this.timestamp = {};
     }
+  }
+};
+
+/* ===== 预加载管理 ===== */
+const Preloader = {
+  loaded: {},
+
+  async preloadSelect() {
+    if (this.loaded.select) return;
+    try {
+      const url = `${API.select}?top_n=10&industry=全部&exclude=`;
+      const [data, aiRes] = await Promise.all([
+        fetchJson(url),
+        fetchJson(API.aiResults).catch(() => ({ results: {} }))
+      ]);
+      const codes = data.map(r => r.code);
+      const spark = await fetchJson(API.sparkline + '?' + codes.map(c => 'code=' + c).join('&')).catch(() => ({}));
+
+      DataCache.set('select_10_全部_', { data, aiResults: aiRes.results || {}, spark });
+      this.loaded.select = true;
+      console.log('[Preload] 智能选股数据已预加载');
+    } catch (e) {
+      console.error('[Preload] 智能选股预加载失败:', e);
+    }
+  },
+
+  async preloadReport() {
+    if (this.loaded.report) return;
+    try {
+      const data = await fetchJson(API.report);
+      DataCache.set('report', data);
+      this.loaded.report = true;
+      console.log('[Preload] 预测报告数据已预加载');
+    } catch (e) {
+      console.error('[Preload] 预测报告预加载失败:', e);
+    }
+  },
+
+  async startAll() {
+    // 首页加载完成后，延迟2秒开始预加载其他页面
+    setTimeout(() => {
+      this.preloadSelect();
+      setTimeout(() => this.preloadReport(), 1000);
+    }, 2000);
   }
 };
 
@@ -350,6 +411,11 @@ async function renderIcChart() {
 }
 
 /* ===== 智能选股（带缓存） ===== */
+// 防抖版本的加载函数（300ms延迟）
+const debouncedLoadSelect = debounce(function() {
+  loadSelectCached();
+}, 300);
+
 async function loadSelectCached() {
   const topN = document.getElementById('fTopN').value;
   const industry = document.getElementById('fIndustry').value;
@@ -372,7 +438,23 @@ async function loadSelect() {
   const exclude = document.getElementById('fExcludeST').checked ? 'st' : '';
   const url = `${API.select}?top_n=${topN}&industry=${encodeURIComponent(industry)}&exclude=${exclude}`;
   const tbody = document.querySelector('#selectTable tbody');
-  tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--text-muted);padding:40px">加载中...</td></tr>';
+
+  // 骨架屏加载状态
+  tbody.innerHTML = Array(5).fill(0).map(() => `
+    <tr>
+      <td><div class="skeleton skeleton-text short"></div></td>
+      <td><div class="skeleton skeleton-text short"></div></td>
+      <td><div class="skeleton skeleton-text medium"></div></td>
+      <td><div class="skeleton skeleton-text medium"></div></td>
+      <td><div class="skeleton skeleton-text short"></div></td>
+      <td><div class="skeleton skeleton-text medium"></div></td>
+      <td><div class="skeleton skeleton-text short"></div></td>
+      <td><div class="skeleton skeleton-text"></div></td>
+      <td><div class="skeleton skeleton-text medium"></div></td>
+      <td><div class="skeleton skeleton-text short"></div></td>
+    </tr>
+  `).join('');
+
   try {
     // 并行获取选股结果 + AI分析结果
     const [data, aiRes] = await Promise.all([
@@ -667,7 +749,22 @@ async function loadReportCached() {
 
 async function loadReport() {
   const tbody = document.querySelector('#reportTable tbody');
-  tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--text-muted);padding:40px">加载中...</td></tr>';
+
+  // 骨架屏加载状态
+  tbody.innerHTML = Array(10).fill(0).map(() => `
+    <tr>
+      <td><div class="skeleton skeleton-text short"></div></td>
+      <td><div class="skeleton skeleton-text short"></div></td>
+      <td><div class="skeleton skeleton-text medium"></div></td>
+      <td><div class="skeleton skeleton-text medium"></div></td>
+      <td><div class="skeleton skeleton-text short"></div></td>
+      <td><div class="skeleton skeleton-text short"></div></td>
+      <td><div class="skeleton skeleton-text short"></div></td>
+      <td><div class="skeleton skeleton-text short"></div></td>
+      <td><div class="skeleton skeleton-text short"></div></td>
+    </tr>
+  `).join('');
+
   try {
     const data = await fetchJson(API.report);
     DataCache.set('report', data);
@@ -937,14 +1034,17 @@ function download(name, content) {
 async function refreshData() {
   const btn = document.getElementById('btnRefresh');
   btn.disabled = true;
-  toast('正在更新数据，请稍候（可能需要1-3分钟）...');
+  const loadingToast = toast('正在更新数据，请稍候...', true);
   try {
     await fetch(API.refresh, { method: 'POST' });
     // 清空所有缓存
     DataCache.clear();
-    location.reload();
+    loadingToast.close();
+    toast('数据更新完成，即将刷新页面');
+    setTimeout(() => location.reload(), 1000);
   } catch (e) {
-    toast('更新失败');
+    loadingToast.close();
+    toast('更新失败: ' + e.message);
     btn.disabled = false;
   }
 }
@@ -974,7 +1074,11 @@ try {
   });
 } catch (e) {}
 
-window.addEventListener('DOMContentLoaded', renderDashboard);
+window.addEventListener('DOMContentLoaded', async () => {
+  await renderDashboard();
+  // 启动预加载
+  Preloader.startAll();
+});
 
 // 每分钟更新一次数据状态（动态显示市场状态）
 setInterval(() => {
