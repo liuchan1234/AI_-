@@ -981,11 +981,17 @@ def api_verify_backtest():
             n_dates = int(features['date'].nunique())
             return jsonify({'error': f'该日期附近无有效数据。features日期数: {n_dates}'}), 404
 
-        day = features[features['date'] == target].copy()
-        # 尝试逐步放宽（若因子不足，可能某些股票缺历史）
-        day = day.dropna(subset=ALL_FACTORS)
+        day_full = features[features['date'] == target].copy()
+        day = day_full.dropna(subset=ALL_FACTORS)
         if len(day) < 5:
-            _flog(f"[回测] {str(target.date())} 有效数据不足: {len(day)}只, raw_cut={len(raw_cut)}, features日期={features['date'].nunique()}")
+            # 详细诊断：目标日原始行数 + 关键因子NaN情况
+            n_raw = len(day_full)
+            n_dates_f = int(features['date'].nunique())
+            nan_info = {}
+            for f in ALL_FACTORS[:6]:
+                if f in day_full.columns:
+                    nan_info[f] = round(float(day_full[f].isna().mean()), 2)
+            _flog(f"[回测] {str(target.date())} 有效{len(day)}只/原始{n_raw}只, raw_cut={len(raw_cut)}, 日期{n_dates_f}, 股票数{raw_cut['code'].nunique()}, 因子NaN: {nan_info}")
             r_min = str(raw['date'].min().date())
             r_max = str(raw['date'].max().date())
             return jsonify({'error': f'{str(target.date())} 有效数据不足({len(day)}只)，数据范围 {r_min}~{r_max}'}), 404
