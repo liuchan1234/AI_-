@@ -117,18 +117,6 @@ body {
   margin-bottom: 12px;
 }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); display: inline-block; box-shadow: 0 0 6px var(--good); }
-.btn-refresh {
-  width: 100%; padding: 9px;
-  background: var(--accent-dim);
-  color: var(--accent);
-  border: 1px solid rgba(57,135,229,0.35);
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 12.5px;
-  transition: all 0.15s;
-}
-.btn-refresh:hover { background: rgba(57,135,229,0.25); }
-.btn-refresh:disabled { opacity: 0.5; cursor: wait; }
 
 /* 主内容 */
 .main { flex: 1; margin-left: 230px; padding: 28px 36px; max-width: 1500px; }
@@ -544,8 +532,6 @@ input[type="date"].filter-select {
   .sidebar { width: 62px; }
   .logo-text, .logo-sub, .nav-item span:not(.nav-icon), .update-info { display: none; }
   .sidebar-footer { padding: 10px; }
-  .btn-refresh { font-size: 0; padding: 9px; }
-  .btn-refresh::after { content: "🔄"; font-size: 16px; }
   .main { margin-left: 62px; padding: 18px 14px; }
   .cards { grid-template-columns: 1fr 1fr; }
   .chart-container { height: 300px; }

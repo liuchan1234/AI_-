@@ -1033,25 +1033,6 @@ function download(name, content) {
   URL.revokeObjectURL(a.href);
 }
 
-/* ===== 手动刷新 ===== */
-async function refreshData() {
-  const btn = document.getElementById('btnRefresh');
-  btn.disabled = true;
-  const loadingToast = toast('正在更新数据，请稍候...', true);
-  try {
-    await fetch(API.refresh, { method: 'POST' });
-    // 清空所有缓存
-    DataCache.clear();
-    loadingToast.close();
-    toast('数据更新完成，即将刷新页面');
-    setTimeout(() => location.reload(), 1000);
-  } catch (e) {
-    loadingToast.close();
-    toast('更新失败: ' + e.message);
-    btn.disabled = false;
-  }
-}
-
 /* ===== 初始化 ===== */
 document.querySelectorAll('.nav-item').forEach(n => {
   n.addEventListener('click', () => switchPage(n.dataset.page));
